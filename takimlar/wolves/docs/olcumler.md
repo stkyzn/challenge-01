@@ -1,0 +1,118 @@
+# Donanım ölçümleri
+
+## H1 — Video girişi: VPU+MSC vs CPU (2026-12-01)
+
+Video: `pioneer_360.mp4` (640×480, H.264 High, 30 FPS, 40,8 s ≈ 1225 kare). Çıktı: 512×288 RGB.
+Betik: `araclar/h1_olc.py` (`hw` / `cpu`). Her hat 3 kez, **sırayla** (aynı anda tek GStreamer/VPU süreci), `sync=false` (hız sınırı yok).
+
+| Hat | FPS (ort.) | Süreç CPU (A53, %; 100 = 1 çekirdek) | Sistem A53 yükü (%) | A53 ms/kare | 30 FPS'te A53 yükü (türetilmiş) |
+|---|---|---|---|---|---|
+| **Donanım:** `v4l2h264dec` (VPU) → `tiovxmultiscaler` (MSC) → `tiovxdlcolorconvert` | 133,5 (`fpsdisplaysink`) | 86 | 104 | 6,4 | ~%19 (1 çekirdeğin) |
+| **CPU:** OpenCV FFmpeg `VideoCapture` → `cv2.resize` → `cvtColor` (4 iş parçacığı) | 150,6 | 364 | 367 | 24,2 | ~%73 (1 çekirdeğin) |
+
+Sonuç: Kare başına A53 maliyeti donanım hattında **~3,8× daha düşük** (6,4'e karşı 24,2 ms). Ham FPS'te CPU hattı biraz önde, ama bunun için 4 çekirdeğin hepsini dolduruyor. Donanım hattında A53'ün ~%75'i boşta kalıyor ve bu pay segmentasyon/planlama için kullanılabilir.
+
+Notlar:
+- **CPU karşılaştırmasında plandaki `avdec_h264`+`videoscale` kullanılamadı:** kartta `gst-libav` yok, GStreamer'da yazılım H.264 çözücü bulunmuyor. Sistem paketi kurmamak için CPU tarafında, `VideoSource` `cv` arka ucunun kullandığı OpenCV/FFmpeg yolu ölçüldü.
+- Tek başına `v4l2h264dec ! fakesink` 1,5 s sürüyor (~800 FPS). `tiovxmultiscaler` eklenince süre 7,7 s'ye çıkıyor. Donanım hattındaki ~%86'lık A53 yükü büyük olasılıkla VPU ile TIOVX arasındaki tampon kopyasından geliyor (doğrulanmadı). Sıfır kopya (dmabuf) seçenekleri `gst-inspect-1.0` ile incelenecek.
+- 30 FPS sütunu ölçülmedi; ms/kare × 30 ile hesaplandı.
+- "Sistem" sütunu `/proc/stat` farkı, "Süreç" sütunu süreç (ve alt süreçleri) için user+sys süresidir. C7x/MSC/VPU yükü bu sütunlara dahil değildir.
+
+## VideoSource `gst` arka ucu — kartta uçtan uca (2026-12-01)
+
+`python3 -m kroki.tools.show --source file:/home/gemstone/videolar/pioneer_360.mp4 --headless --sure 20` (`auto` → `gst`; VPU → MSC → `tiovxdlcolorconvert` → appsink `sync=true`, PyGObject).
+
+| Ölçüt | Değer |
+|---|---|
+| Kaynak / işlenen FPS | 30,0 / 30,0 (ilk saniye hat açılışı hariç) |
+| Atlanan kare | 0 (566 kare) |
+| Kare yaşı (appsink → tüketici) | ort. 2,3–2,5 ms, maks. 3,7 ms |
+| Kapanış | `--sure` ile ve `timeout -s INT 30` (SIGINT) ile temiz; geride süreç kalmıyor |
+
+Karşılaştırma: PC'de cv arka ucu (`file:`) 30 FPS, kare yaşı ort. ~2 ms.
+
+## CsvImu — TUM ivmesinin karelere hizalanması (2026-12-01)
+
+Zincir: medya zamanı (gst: buffer PTS, cv: `POS_MSEC`) → kare no = round(t·30) → `rgb.txt` damgası → `accelerometer.txt` enterpolasyonu (`src/kroki/sources/imu.py`).
+
+| Ölçüt | Değer |
+|---|---|
+| mp4 kare = `rgb.txt` satırı | 1225 = 1225. Örnek karelerde (0, 300, 612, 900, 1224) mp4 karesi beklenen PNG ile eşleşti. Kare 1'de sahne durağan olduğu için komşu kareler ayırt edilemiyor |
+| İvmeölçer satır hızı | ~492 Hz (35 825 satır). Değerler ise ~200 Hz'de değişiyor (aşağıya bkz.) |
+| Kare ↔ en yakın IMU örneği | ort. 0,73 ms, maks. 2,74 ms |
+| Kartta, gst, kare atlatmalı (`--gecikme 0.07`, 76 kare atlandı) | Kare no her zaman PTS ile tutarlı (ör. 2,167 s → kare 65) |
+
+**Dikkat (çözüldü, aşağıdaki VFR bölümüne bkz.):** TUM kareleri ~17 Hz'de çekilmiş (aralık ort. 58,9 ms), mp4 ise 30/1 kodlanmış. Video gerçek zamandan **~1,77× hızlı** oynuyor (40,8 s ↔ 72,1 s, son karede +31 s). Bu yüzden hizalama medya zamanıyla değil kare no ile yapılmalı. Gerçek zamanlı demo ya da tutum filtresinin Δt'si için TUM damgaları kullanılmalı.
+
+### accelerometer.txt: birim, hız, eksenler (kaynaklı doğrulama, 1 Ara)
+
+| Özellik | Resmi kaynak | Veriden ölçülen |
+|---|---|---|
+| Biçim | Dosya başlığı: `# timestamp ax ay az`. [file_formats](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats) sayfası accelerometer.txt'yi tanımlamıyor; yalnızca bag için "/imu (sensor_msgs/Imu), contains the accelerometer data from the Kinect" diyor | — |
+| Birim | `sensor_msgs/Imu.msg`: "Accelerations should be in m/s^2 (not in g's)" | \|a\| medyan 9,49, ort. 9,54 m/s² → m/s² ile tutarlı. Nicem adımı 0,048 m/s² |
+| Örnekleme hızı | **Belgelenmemiş.** Ana sayfa yalnızca görüntü için "full frame rate (30 Hz)" diyor | Satırlar ~492 Hz (dt medyan 1,2 ms), değer değişimi ~200 Hz (medyan 4,6 ms). Satırların çoğu tekrar |
+| Görüntü hızı | "30 Hz" (nominal) | `rgb.txt` ort. 58,9 ms (~17 Hz) → Kinect kare düşürmüş. Süre 72,1 s (download sayfası: 72,75 s) |
+| Eksenler | **Belgelenmemiş** (bag'deki `header.frame_id` txt'ye aktarılmamış) | Durgun vektör ≈ (0,04; 0,98; −0,15): kamera optik çerçevesinin +y'si yönünde (y görüntüde aşağı; file_formats'taki Y = (v−cy)·Z/fy). Groundtruth'taki dünya-aşağı (gt z ekseni dikey: z aralığı 0,056 m, kamera yüksekliği +0,56 m) ile medyan 14,7° fark var, fark büyük ölçüde y–z düzleminde (gt +5,5°, ivme −8,6°) |
+| x/z işaretleri | — | **Belirlenemedi:** dizide eğim değişimi <1°. 1 s ortalamalı korelasyonlar +0,23 / +0,17 / −0,18 |
+
+Sonuç: Birim kesin. Hız ve eksenler belgelenmemiş, yukarıdakiler ölçüm. İvme çerçevesi kamera optik çerçevesiyle aynı varsayılamaz. Tutum aşamasında sabit sapma (~15°) groundtruth'a göre kalibre edilmeli.
+
+## Test videosu gerçek hıza çevrildi: VFR (2026-12-01)
+
+Eski `pioneer_360.mp4` 30/1 sabit hızla kodlanmıştı. Kinect ~17 Hz'de kayıt yaptığı (kare düşürdüğü) için video ~1,77× hızlı oynuyordu. Bu dosyanın yeni adı `pioneer_360_cfr30.mp4` (H1 ölçümü onunla yapıldı). Yeni `pioneer_360.mp4`, `araclar/tum_vfr_mp4.py` ile üretildi: ffmpeg concat + kare başına `duration`, `option framerate 90000`, `-fps_mode passthrough`, libx264 High, **B-kare yok** (`-bf 0`), zaman tabanı 1/90000.
+
+| Ölçüt | PC (ffprobe / OpenCV) | Kart (`v4l2h264dec` → MSC → colorconvert) |
+|---|---|---|
+| Kare sayısı | 1225 = `rgb.txt` | 1225 |
+| \|PTS[i] − (t[i] − t[0])\| | maks. 0,006 ms | maks. 0,05 ms, PTS'ler sıralı |
+| Kare i ↔ PNG i | 1225 karenin hepsinde `frame_of` = i. Ort. mutlak fark 1,47 / 255 | — |
+| `show --imu`, gst | — | Kare 0'dan başlıyor, `pts_hata` ≤ 0,005 ms, kayıttaki gibi değişken 15–25 FPS. `--gecikme 0.1` ile 65 kare atlandı, hizalama doğru kaldı |
+
+Karşılaşılan iki sorun ve çözümleri:
+1. Concat, PNG'leri varsayılan 25 FPS image2 olarak açıyor ve PTS 40 ms'nin katlarına yuvarlanıyordu (hata ≤ 20 ms). Çözüm: dosya başına `option framerate 90000`.
+2. B-kareli dosyada kartta PTS'ler +69 ms kaymıştı (mp4 edit list, ≈ 2 kare) ve hattın başında tekrarlı/sırasızdı. Çözüm: `-bf 0`. Ayrıca `GstVideoSource` PTS'yi `segment.to_stream_time` ile akış zamanına çeviriyor.
+
+`CsvImu` artık sabit FPS varsaymıyor: kare no = PTS'ye en yakın `t[i] − t[0]`. Fark, en kısa kare aralığının yarısını (5,5 ms) aşarsa uyarı veriyor; eski 30 FPS'lik dosya bu yüzden uyarı üretir. cv arka ucu da dosyayı PTS'ye göre gerçek zamanlı oynatıyor (OpenCV `POS_MSEC` VFR'de gerçek PTS'yi veriyor, doğrulandı).
+
+## Kamera–IMU kalibrasyonu (2026-12-01)
+
+Amaç: ham ivmeyi kamera optik çerçevesine çeviren sabit dönüş `R_cam_imu`. Sonuç `config/kroki.yaml` → `imu_kalibrasyon`, betik `araclar/kamera_imu_kalib.py`.
+
+**Yöntem**
+1. Referans: `groundtruth.txt` (mocap, 100 Hz). Kamera çerçevesindeki dünya-aşağı yönü: `R_wcᵀ·(0, 0, −1)`.
+   Dünya z'nin dikey ve yukarı olduğunun dayanakları:
+   - Hareket düzlemsel (z aralığı 0,056 m).
+   - Kamera yüksekliği +0,56 m.
+   - Görüntü dik: zemin altta, duvar dibi görüntü merkezinin üstünde, yani kamera aşağı bakıyor; gt de +5,5° aşağı diyor.
+   Kamera çerçevesi: x sağ, y görüntüde aşağı (file_formats'taki Y = (v−cy)·Z/fy), z ileri. Yinelenen 3 gt damgası atıldı.
+2. İvme her gt anında 0,5 s pencereyle ortalandı.
+3. Durağana yakın anlar seçildi: \|\|a\| − g_medyan\| < 0,3 m/s² ve gt'den türetilen kamera ivmesi < 0,3 m/s². 21 559 anın 19 837'si kaldı.
+4. Ortalama ivme yönünü ortalama dünya-aşağı yönüne çeviren **en küçük dönüş** (Rodrigues; eksen a×b) hesaplandı.
+
+**Sonuçlar**
+
+| Ölçüt | Değer |
+|---|---|
+| Dönüş açısı | **14,13°**. Kamera çerçevesindeki ekseni (0,993; −0,018; 0,117), yani neredeyse tamamen x etrafında: öne/arkaya eğim sapması |
+| İvme ↔ gt-aşağı açısı, öncesi | medyan 14,26°, %95 16,02° |
+| İvme ↔ gt-aşağı açısı, sonrası | medyan **1,14°**, %95 **2,71°** |
+| Kararlılık: ilk yarı ile ikinci yarı dönüşleri arasındaki fark | 0,39° |
+| Eğim (z/y, x/y açısı) | ham ivme −8,54° / 2,06°; gt 5,50° / 0,41°. Düzeltilmiş ivme tanım gereği gt ortalamasına eşit, yani bu satır doğrulama değil |
+| İvme–gt saat ofseti | **Belirlenemedi.** −0,5…+0,5 s taramasında kalan açı 1,13–1,17° arasında, belirgin bir minimum yok (eğim değişimi çok küçük) |
+
+**Sınırlar (açıkça)**
+- **2 serbestlik derecesi:** Yalnızca ivme yönünü yerçekimine çeviren eğim kısmı kalibre edildi. Yerçekimi ekseni etrafındaki 3. bileşen **0 kabul edildi**, çünkü pioneer_360'ta eğim <1° değiştiği için gözlenemiyor (3B Kabsch denemesi anlamsız 128° vermişti). Gerçek montajda bu eksen etrafında bir dönme varsa, kamera eğildiğinde eğim ile yuvarlanma birbirine karışır ve eğim açısıyla orantılı ek hata oluşur. pioneer_360'ta eğim neredeyse sabit olduğundan bu dizi için etkisi küçük.
+- Kalan 1,1° medyan açı büyük ölçüde titreşim ve gürültü (0,5 s ortalamada). gt eğiminin kendi std'si de ~0,7°.
+- Kalibrasyon, mocap'in kamera optik merkezi kalibrasyonunun doğru olduğunu varsayar (TUM'un sağladığı `/Kinect → /openni_camera` dönüşümü).
+- 3 serbestlik dereceli doğrulama (ör. `fr2/rpy`): isteğe bağlı, final aşaması (`ILERLEME.md`).
+
+## Açık konular
+- **VPU→MSC tampon kopyası (ertelendi, 1 Ara):** Donanım hattı 30 FPS'te sorunsuz, ancak A53 yükü ~%86 (1 çekirdek, `sync=false`). Olası neden: `v4l2h264dec` ile `tiovxmultiscaler` arasındaki kopya. Sıfır kopya (dmabuf) seçenekleri `gst-inspect-1.0` ile incelenecek. Acil değil, optimizasyon.
+
+## TIDL zemin modeli kartta (5 Ara 2026)
+- Model: `model/kroki_seg.onnx` (deeplabv3plus_mobilenetv2_tv_edgeailite, 512×288, uint8 girdi/çıktı) + `model/artifacts/`.
+- Derleme: edgeai-tidl-tools **11_00_06_00** (AM67A), 12 kalibrasyon karesi × 5 tekrar (zaman baskısı; kural 50–100 kare → yeniden derlenecek). 124/124 düğüm C7x/MMA, CPU 0.
+- 11_00_08_00 ile derlenen ağ kartta açılmadı (`TIVX_CMD_NODE_CREATE failed`, kernel com.ti.tidl). Kart C7x yazılımı RTOS 11_00_00_06; ağ başlığı tarihi kart model_zoo'sunda 0x20250429 (11_00_06_00), bizimkinde 0x20250630. 11_00_06_00 ile uyumlu.
+- PC öykünmesi (10 doğrulama karesi): float 99,37 % / TIDL 99,34 % mIoU.
+- Kartta `canli.py` (gst kaynağı pioneer_360.mp4, 10 sn): **TIDL model 19,9 ms/kare** (maks 20,4), kare işi 20,9 ms, kaynak hızında 15–25 FPS, atlanan 0. Aynı model yalnız ARM CPU: 750–820 ms/kare (1,3 FPS) → ~38× hızlanma.
+- Not: kart bir açılışta virtio2 (c7x_2) rpmsg_chrdev kanalını oluşturmadı → TIOVX IPC init hatası, gst hattı takıldı; güç kesip açınca düzeldi.

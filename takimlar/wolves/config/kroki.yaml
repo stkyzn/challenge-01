@@ -1,0 +1,22 @@
+# KROKİ yapılandırması. imu_kalibrasyon bölümü araclar/kamera_imu_kalib.py ile üretilir; elle düzenlemeyin.
+imu_kalibrasyon:
+  R_cam_imu:
+  - - 0.999579
+    - -0.028992
+    - -0.000964
+  - - 0.027892
+    - 0.969745
+    - -0.242521
+  - - 0.007966
+    - 0.242392
+    - 0.970146
+  aciklama: 'a_kamera = R_cam_imu @ a_imu (ham accelerometer.txt ekseni -> kamera optik çerçevesi: x sağ, y görüntüde
+    aşağı, z ileri). Dönüş sonrası durgun ivme dünya-aşağı yönünü gösterir.'
+  serbestlik_derecesi: 2
+  sinir: Yerçekimi ekseni etrafındaki 3. bileşen 0 kabul edildi (pioneer_360'ta eğim <1° değiştiği için gözlenemez).
+    Eğimin büyük değiştiği sahnelerde ek hata olabilir; bkz. docs/olcumler.md.
+  kaynak: 'TUM fr2/pioneer_360: accelerometer.txt + groundtruth.txt; araclar/kamera_imu_kalib.py'
+  donus_acisi_deg: 14.132
+  kalan_aci_medyan_deg: 1.14
+  kalan_aci_p95_deg: 2.71
+  tarih: '2026-12-01'

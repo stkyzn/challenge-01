@@ -1,0 +1,7 @@
+*.tgz
+*.mp4
+rgbd_dataset_*/
+__pycache__/
+model/artifacts/tempDir/
+model/derleme_gunlugu.txt
+.claude/settings.local.json
