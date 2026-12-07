@@ -116,3 +116,54 @@ Amaç: ham ivmeyi kamera optik çerçevesine çeviren sabit dönüş `R_cam_imu`
 - PC öykünmesi (10 doğrulama karesi): float 99,37 % / TIDL 99,34 % mIoU.
 - Kartta `canli.py` (gst kaynağı pioneer_360.mp4, 10 sn): **TIDL model 19,9 ms/kare** (maks 20,4), kare işi 20,9 ms, kaynak hızında 15–25 FPS, atlanan 0. Aynı model yalnız ARM CPU: 750–820 ms/kare (1,3 FPS) → ~38× hızlanma.
 - Not: kart bir açılışta virtio2 (c7x_2) rpmsg_chrdev kanalını oluşturmadı → TIOVX IPC init hatası, gst hattı takıldı; güç kesip açınca düzeldi.
+
+## Kuş bakışı (IPM) mesafe doğrulaması (7 Ara 2026)
+
+Araç: `araclar/ipm_dogrula.py` (D4'ün veri seti sürümü). Otomatik etikette zemin olan ve Kinect derinliği olan her piksel için
+gerçek yatay uzaklık (derinlik → 3B nokta, IMU aşağı yönüne dik bileşen) ile IPM tahmini (`geometry.KusBakisi.zemine`,
+yalnızca IMU eğimi + h = 0,60 m) karşılaştırıldı. Her dizide eşit aralıklı 60 kare, ROS iç parametreleri (525, 525, 319,5, 239,5).
+
+| Durum (pioneer_slam2) | 1–2 m | 2–3 m | 3–4 m | 4–5 m | |hata| medyanı |
+|---|---|---|---|---|---|
+| Eğim derinlik düzleminden (IPM kodunun üst sınırı) | 0,5 % | 0,6 % | 0,9 % | 1,3 % | → geometri kodu doğru |
+| IMU, tau 0,1 s | 6,6 % | 11,7 % | 18,0 % | 23,2 % | sistematik + (uzak tahmin) |
+| IMU, tau 1 s | 4,9 % | 8,3 % | 11,9 % | 14,1 % | |
+| IMU, tau 1 s + zemin düzeltmesi | 3,2 % | 5,3 % | 8,0 % | 9,1 % | |
+
+- IMU aşağı yönü ile derinlikten oturtulan zemin normali arasında dört dizide de aynı eksende (kamera x, öne eğilme) ~0,6–1,0° sabit kayıklık var. 1 Ara kalibrasyonu mocap dikeyine göre yapılmıştı; zemin normali mocap dikeyinden ~1° farklı (otomatik_etiket.py de "düzlem–gt dikeyi medyan 1,2°" bulmuştu).
+- Düzeltme yalnızca **pioneer_360**'tan ölçüldü (0,98°, `config/kroki.yaml → zemin_duzeltme`) ve diğer üç dizide sınandı (4–5 m |hata| medyanı): slam 10,4 → 7,9 %, slam2 14,1 → 9,1 %, slam3 9,7 → 7,9 %. 1–2 m'de 2,5–3,2 %.
+- Kalan hata: robot hızlanırken ivmeölçerin yerçekimi dışı ivmeyi eğim sanması (jiroskop yok). tau taraması (0,1/0,5/1/2/4 s): 1 s'den sonra kazanç küçük → `Tutum` varsayılanı tau = 1 s.
+- Hedef (KROKI_TALIMATLAR bölüm 5: 1–4 m'de ≤ %10) bu veride sağlanıyor. Gerçek şeritmetre deneyi (D4) değil; kart/telefon düzeneğinde ayrıca ölçülmeli.
+- Görsel: `src/kroki/tools/kusbakisi.py` → `~/Projects/videolar/pioneer_360_kusbakisi.mp4` (kamera + maske + ayak izi | 5 cm grid). pioneer_360'ta eğim medyan +6,5° (p5 +5,0, p95 +7,3), yuvarlanma ~0°.
+
+## Zemin düzlemi görsel odometrisi — ilk prototip (7 Ara 2026)
+
+`src/kroki/odometry.py` + `araclar/odometri_dogrula.py`. Zemin maskesindeki köşe noktaları → OpenCV LK optik akış (ileri–geri süzgeç)
+→ IMU eğimiyle zemine izdüşüm (h = 0,60 m, ölçek gerçek) → RANSAC 2B katı dönüşüm → fiziksel süzgeç (vmax 1,2 m/s, wmax 120°/s,
+iç nokta ≥ 12 ve ≥ %50; reddedilirse sabit hız). Kareler 512x288 (kart geometrisi), maske model/kroki_seg.onnx (CPU).
+Gerçek: TUM mocap kamera konumu; ATE = 2B katı hizalama (ölçeksiz) sonrası konum RMSE. Döngü kapatma yok.
+
+| Dizi | Kare (Hz) | Gerçek yol | Toplam dönüş | ATE RMSE | ATE / yol | Son yaw hatası |
+|---|---|---|---|---|---|---|
+| pioneer_360 | 1225 (17) | 16,3 m | 937° | 0,82 m | 5,0 % | +13,6° |
+| pioneer_slam | 2921 (19) | 41,1 m | 2240° | 0,84 m | **2,0 %** | +34,6° |
+| pioneer_slam2 | 2113 (18) | 21,8 m | 1498° | 1,10 m | 5,1 % | +82,6° |
+| pioneer_slam3 | 2544 (23) | 18,8 m | 1502° | 1,47 m | 7,8 % | −77,1° |
+
+- Baskın hata **yaw sürüklenmesi** (dönüşler çok: 900–2200°). TUM'da jiroskop yok; kart IMU'sunda (ICM-20948) jiroskop var → canlı düzenekte yaw jiroskopla birleştirilmeli.
+- Tahmini yol uzunluğu gerçekten %27–80 fazla: kare başı küçük titreşimler toplanıyor (ATE'yi etkilemiyor; ölçek hatası değil).
+- Reddedilen adım %10–18 (çoğu hızlı dönüşte zemin dokusu bulanık).
+- Çizimler: `~/Projects/videolar/odometri_<dizi>.png`.
+- Sonraki iyileştirmeler: anahtar kareye göre izleme (ardışık kare yerine), kartta DMPAC-DOF ile yoğun akış, jiroskop füzyonu.
+
+## Kroki hafızası + A* — ilk uçtan uca çalıştırma (7 Ara 2026, PC)
+
+`src/kroki/occupancy.py` (log-odds, 20×20 m, 5 cm, boş −0,4 / dolu +0,85, ±4; boş hücre menzili 4 m), `src/kroki/planner.py`
+(mesafe dönüşümü, r_robot 0,25 m, c = 1 + 10·exp(−d/0,3), bilinmeyen ×4 pahalı ya da yasak, 8 komşulu A*, bilinen bölge + 1 m
+pay ile kırpma; keşif hedefi; yön önerisi), `src/kroki/tools/kroki_demo.py` (pano video).
+
+- Sentetik oda (6×6 m, duvarda 75 cm kapı): yol kapıdan geçiyor, engele en yakın 0,40 m, 77 ms; kapı kapalıyken "yol yok".
+- pioneer_slam (2921 kare, hedef = başlangıç noktası): PC ortalamaları — model 22–24 ms (CPU), odometri + IPM + kroki 4,6–25 ms,
+  A* 87–109 ms (her 10 karede bir). Kartta A* ARM'da birkaç kat yavaş olacak → app.py'de ayrı iş parçacığı ya da 10 cm planlama gridi.
+- Görsel: `~/Projects/videolar/kroki_slam_odo.mp4` (zemin odometrisi) ve `kroki_slam_gt.mp4` (mocap, karşılaştırma). Mocap'li
+  krokide kasalar keskin; odometrili krokide yaw sürüklenmesi nedeniyle engeller bulanık/çift, ama yol planı tutarlı.

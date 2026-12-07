@@ -10,6 +10,7 @@ Ortam: ~/Projects/egitim-venv (Python 3.10, torch 2.4.0+cpu). TI kodu --ti klas�
 Çalıştırma (repo kökünden değil, takimlar/wolves içinden):
     ~/Projects/egitim-venv/bin/python training/train_seg.py
 Kısa deneme:  ... train_seg.py --deneme
+Önceki modelden: ... train_seg.py --baslangic ~/Projects/veri/egitim/<kosu>/en_iyi.pth --tur 6
 Kaldığı yerden: ... train_seg.py --devam ~/Projects/veri/egitim/<kosu>/son.pth
 
 Çıktı (repo DIŞINDA): <cikis>/<tarih>/ en_iyi.pth, son.pth, gunluk.csv, onizleme/tur_XX.jpg
@@ -56,7 +57,7 @@ def yukle(bolum_dir):
 
 
 def artir(im, m, rng):
-    """Basit veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4), parlaklık/kontrast."""
+    """Veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4), döndürme ±8°, renk kazancı, parlaklık/kontrast, bulanıklık, gürültü."""
     H, W = m.shape
     if rng.random() < 0.5:
         im, m = im[:, ::-1], m[:, ::-1]
@@ -67,8 +68,19 @@ def artir(im, m, rng):
         m = cv2.resize(np.ascontiguousarray(m), (w2, h2), interpolation=cv2.INTER_NEAREST)
         y, x = rng.integers(0, h2 - H + 1), rng.integers(0, w2 - W + 1)
         im, m = im[y:y + H, x:x + W], m[y:y + H, x:x + W]
+    if rng.random() < 0.5:  # elde tutulan kamera: hafif yuvarlanma (±8°), dışarıda kalan maske 255
+        R = cv2.getRotationMatrix2D((W / 2, H / 2), rng.uniform(-8, 8), 1.0)
+        im = cv2.warpAffine(np.ascontiguousarray(im), R, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        m = cv2.warpAffine(np.ascontiguousarray(m), R, (W, H), flags=cv2.INTER_NEAREST, borderValue=255)
+    im = im.astype(np.float32)
+    if rng.random() < 0.5:  # farklı kameraların renk tonu: kanal başına kazanç
+        im = im * rng.uniform(0.85, 1.15, 3).astype(np.float32)
     a, b = rng.uniform(0.75, 1.25), rng.uniform(-25, 25)
-    im = np.clip(im.astype(np.float32) * a + b, 0, 255)
+    im = np.clip(im * a + b, 0, 255)
+    if rng.random() < 0.2:  # hareket/odak bulanıklığı
+        im = cv2.GaussianBlur(im, (0, 0), rng.uniform(0.5, 1.5))
+    if rng.random() < 0.2:  # sensör gürültüsü
+        im = np.clip(im + rng.normal(0, rng.uniform(2, 6), im.shape).astype(np.float32), 0, 255)
     return im, np.ascontiguousarray(m)
 
 
@@ -133,6 +145,10 @@ def main():
     ap.add_argument("--wd", type=float, default=1e-4)
     ap.add_argument("--yazdir", type=int, default=20, help="her N adımda bir ilerleme satırı")
     ap.add_argument("--devam", default="", help="son.pth yolundan devam et")
+    ap.add_argument("--egitim", nargs="+", default=["egitim", "egitim_nyu"], help="--veri altındaki eğitim klasörleri")
+    ap.add_argument("--dogrulama", nargs="+", default=["dogrulama", "dogrulama_nyu"],
+                    help="doğrulama klasörleri; en iyi model bunların mIoU ortalamasıyla seçilir")
+    ap.add_argument("--baslangic", default="", help="önceden eğitilmiş en_iyi.pth'den başla (ince ayar)")
     ap.add_argument("--deneme", action="store_true", help="kısa deneme: 15 adım + 40 doğrulama karesi")
     ap.add_argument("--tohum", type=int, default=0)
     a = ap.parse_args()
@@ -144,13 +160,23 @@ def main():
 
     veri = Path(a.veri).expanduser()
     print("veri yükleniyor...", flush=True)
-    tr_n, tr_im, tr_m = yukle(veri / "egitim")
-    va_n, va_im, va_m = yukle(veri / "dogrulama")
-    if a.deneme:
-        va_n, va_im, va_m = va_n[:40], va_im[:40], va_m[:40]
-    print(f"eğitim {len(tr_n)} kare, doğrulama {len(va_n)} kare, boyut {tr_im.shape[1:3]}", flush=True)
+    parca = [yukle(veri / b) for b in a.egitim]
+    tr_n = sum((p[0] for p in parca), [])
+    tr_im = np.concatenate([p[1] for p in parca])
+    tr_m = np.concatenate([p[2] for p in parca])
+    vals = {}  # ad -> (names, ims, ms)
+    for b in a.dogrulama:
+        n_, i_, m_ = yukle(veri / b)
+        vals[b] = (n_[:40], i_[:40], m_[:40]) if a.deneme else (n_, i_, m_)
+    print(f"eğitim {len(tr_n)} kare ({', '.join(f'{b} {len(p[0])}' for b, p in zip(a.egitim, parca))}); "
+          f"doğrulama: {', '.join(f'{b} {len(v[0])}' for b, v in vals.items())}", flush=True)
+    del parca
 
     model = ti_model(a.ti, str(Path(a.onegitimli).expanduser()))
+    if a.baslangic:  # önceki eğitimimizden devam (ince ayar), optimizer sıfırdan
+        model.load_state_dict(torch.load(Path(a.baslangic).expanduser(), map_location="cpu",
+                                         weights_only=False)["model"])
+        print(f"başlangıç ağırlıkları: {a.baslangic}", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
     adim_tur = len(tr_n) // a.batch
     toplam = a.tur * adim_tur
@@ -175,17 +201,26 @@ def main():
     (kosu / "ayarlar.json").write_text(json.dumps(vars(a), ensure_ascii=False, indent=2))
     gunluk = kosu / "gunluk.csv"
     if not gunluk.exists():
-        gunluk.write_text("tur,kayip,iou_engel,iou_zemin,miou,piksel_dogruluk,sure_dk\n")
+        gunluk.write_text("tur,kayip," + ",".join(f"miou_{b},iou_zemin_{b}" for b in vals) + ",miou_ort,sure_dk\n")
     print(f"çıktı klasörü: {kosu}", flush=True)
     print(f"{a.tur} tur x {adim_tur} adım (batch {a.batch}); torch iş parçacığı {torch.get_num_threads()}", flush=True)
 
-    # eğitimden önce: ön-eğitimli modelin (son katmanı rastgele) başlangıç skoru
-    if bas_tur == 0:
-        (iou, miou, acc), _ = dogrula(torch, model, va_n, va_im, va_m, 16)
-        print(f"başlangıç (eğitimsiz) doğrulama: mIoU {miou * 100:.1f}%  "
-              f"[engel {iou[0] * 100:.1f}%, zemin {iou[1] * 100:.1f}%]", flush=True)
+    def hepsini_dogrula():
+        sonuc, tahmin = {}, {}
+        for b, (n_, i_, m_) in vals.items():
+            (iou, miou, _), p = dogrula(torch, model, n_, i_, m_, 16)
+            sonuc[b], tahmin[b] = (iou, miou), p
+        return sonuc, tahmin, float(np.mean([v[1] for v in sonuc.values()]))
 
-    sec = np.linspace(0, len(va_n) - 1, 4).astype(int)  # önizleme kareleri
+    def yaz(sonuc):
+        return " | ".join(f"{b}: mIoU {m * 100:.1f}% [engel {i[0] * 100:.1f}, zemin {i[1] * 100:.1f}]"
+                          for b, (i, m) in sonuc.items())
+
+    if bas_tur == 0:
+        sonuc, _, ort = hepsini_dogrula()
+        print(f"başlangıç doğrulama: {yaz(sonuc)} | ortalama {ort * 100:.1f}%", flush=True)
+
+    sec = {b: np.linspace(0, len(v[0]) - 1, 2).astype(int) for b, v in vals.items()}  # önizleme kareleri
     model.train()
     for tur in range(bas_tur, a.tur):
         t_tur = time.time()
@@ -213,23 +248,25 @@ def main():
                 print(f"tur {tur + 1}/{a.tur} adım {k + 1}/{n_adim}  kayıp {np.mean(kayiplar[-a.yazdir:]):.4f}  "
                       f"{hiz:.2f} sn/adım  lr {opt.param_groups[0]['lr']:.2e}  kalan ~{kalan / 60:.0f} dk", flush=True)
 
-        (iou, miou, acc), preds = dogrula(torch, model, va_n, va_im, va_m, 16)
+        sonuc, tahmin, ort = hepsini_dogrula()
         dk = (time.time() - t_tur) / 60
-        iyi = miou > en_iyi
-        print(f"== tur {tur + 1} bitti ({dk:.1f} dk): kayıp {np.mean(kayiplar):.4f} | doğrulama mIoU "
-              f"{miou * 100:.1f}%  [engel {iou[0] * 100:.1f}%, zemin {iou[1] * 100:.1f}%]  piksel doğruluk "
-              f"{acc * 100:.1f}%" + ("  <- en iyi, kaydedildi" if iyi else ""), flush=True)
+        iyi = ort > en_iyi
+        print(f"== tur {tur + 1} bitti ({dk:.1f} dk): kayıp {np.mean(kayiplar):.4f} | {yaz(sonuc)} | ortalama "
+              f"{ort * 100:.1f}%" + ("  <- en iyi, kaydedildi" if iyi else ""), flush=True)
         with open(gunluk, "a") as f:
-            f.write(f"{tur + 1},{np.mean(kayiplar):.5f},{iou[0]:.5f},{iou[1]:.5f},{miou:.5f},{acc:.5f},{dk:.2f}\n")
-        onizleme(va_im[sec], va_m[sec], preds[sec], kosu / "onizleme" / f"tur_{tur + 1:02d}.jpg")
+            f.write(f"{tur + 1},{np.mean(kayiplar):.5f}," + ",".join(f"{m:.5f},{i[1]:.5f}" for i, m in sonuc.values())
+                    + f",{ort:.5f},{dk:.2f}\n")
+        onizleme(np.concatenate([vals[b][1][sec[b]] for b in vals]), np.concatenate([vals[b][2][sec[b]] for b in vals]),
+                 np.concatenate([tahmin[b][sec[b]] for b in vals]), kosu / "onizleme" / f"tur_{tur + 1:02d}.jpg")
         if iyi:
-            en_iyi = miou
-            torch.save({"model": model.state_dict(), "tur": tur, "miou": miou}, kosu / "en_iyi.pth")
+            en_iyi = ort
+            torch.save({"model": model.state_dict(), "tur": tur, "miou": ort,
+                        "dogrulama": {b: m for b, (_, m) in sonuc.items()}}, kosu / "en_iyi.pth")
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
                     "tur": tur, "en_iyi": en_iyi}, kosu / "son.pth")
         if a.deneme:
             break
-    print(f"bitti. en iyi doğrulama mIoU {en_iyi * 100:.1f}%  ->  {kosu / 'en_iyi.pth'}", flush=True)
+    print(f"bitti. en iyi ortalama doğrulama mIoU {en_iyi * 100:.1f}%  ->  {kosu / 'en_iyi.pth'}", flush=True)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ Kural: Bir işi donanıma taşıdıysan, önce/sonra ölçümünü `docs/olcumle
 |---|---|---|---|---|
 | **VPU** | H.264 çözme | `v4l2h264dec` | Şimdi | ✅ (H1) |
 | **VPAC-MSC** | 512×288'e ölçekleme | `tiovxmultiscaler` | Şimdi | ✅ (H1) |
-| **DL ön işleme** | Normalizasyon, tensör | `tiovxdlpreproc` | Segmentasyonla | ⬜ |
+| **DL ön işleme** | Normalizasyon, tensör | `tiovxdlpreproc` | Segmentasyonla | ➖ Gerek kalmadı: normalizasyon ONNX'e gömülü (tidlOnnxModelOptimize), uint8 girdi; TIDL ağının içinde C7x'te (add_data_convert_ops 3) |
 | **C7x+MMA #1** | Zemin segmentasyonu | onnxruntime + `TIDLExecutionProvider` | Segmentasyonla | ✅ 19,9 ms/kare (H3, 5 Ara) |
 | **C7x+MMA #2** | 2. model ya da paralel çıkarım | TIDL çok çekirdek seçenekleri (belgeden doğrula) | 14–15 Ara | ⬜ |
 | **VPAC-LDC** | Lens bozulması düzeltme | `tiovxldc` | Kalibrasyondan sonra | ⬜ |

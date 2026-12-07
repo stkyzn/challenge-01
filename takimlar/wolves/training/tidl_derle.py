@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""kroki_seg.onnx'i PC'de TIDL'e (AM67A, edgeai-tidl-tools 11_00_08_00) derler; isteğe bağlı PC öykünmesiyle doğrular.
+"""kroki_seg.onnx'i PC'de TIDL'e (AM67A, edgeai-tidl-tools 11_00_06_00 — kart C7x yazılımıyla uyumlu) derler; isteğe bağlı PC öykünmesiyle doğrular.
 
 Seçenekler edgeai-tidl-tools 11_00_08_00 examples/osrt_python (common_utils.py, ort/onnxrt_ep.py, README.md):
 - tensor_bits 8, accuracy_level 1 (ileri bias kalibrasyonu), calibration_frames/iterations (README: en az 10),
@@ -7,10 +7,11 @@ Seçenekler edgeai-tidl-tools 11_00_08_00 examples/osrt_python (common_utils.py,
 - advanced_options:add_data_convert_ops 3 (uint8 girdi/çıktı dönüşümü DSP'de),
 - advanced_options:c7x_firmware_version "11_00_00_00" (kart SDK 11.00 yamasız C7x yazılımı; 11_00_08_00
   derlemesi yamalı yazılım için ayrı değer ister — docs/version_compatibility_table.md).
-Kalibrasyon kareleri yalnızca EĞİTİM bölümünden (kroki_seg/egitim), eşit aralıklı seçilir.
+Kalibrasyon kareleri yalnızca EĞİTİM bölümlerinden (--kalib-bolum, varsayılan egitim + egitim_nyu), eşit paylı ve eşit aralıklı seçilir.
+Doğrulama: --dogrula-bolum (varsayılan dogrulama + dogrulama_nyu), her biri ayrı raporlanır.
 
 Ortam: ~/Projects/tidl-venv (onnxruntime_tidl 1.15.0 x86; execstack bayrağı araclar/execstack_temizle.py ile temizlendi)
-    TIDL_TOOLS_PATH=~/Projects/tidl_tools_11_00_08_00/tidl_tools ~/Projects/tidl-venv/bin/python training/tidl_derle.py
+    TIDL_TOOLS_PATH=~/Projects/tidl_tools_11_00_06_00/tidl_tools ~/Projects/tidl-venv/bin/python training/tidl_derle.py
 Çıktı: model/artifacts/ (+ model/derleme_gunlugu.txt)
 """
 import argparse
@@ -48,10 +49,19 @@ def gunluge(yol):
         f.close()
 
 
-def kareler(bolum_dir, n):
+def secim(bolum_dir, n):
     names = [r["dosya"] for r in csv.DictReader(open(bolum_dir / "liste.csv"))]
-    sec = [names[i] for i in np.linspace(0, len(names) - 1, n).astype(int)]
-    return [(s, cv2.imread(str(bolum_dir / "goruntuler" / s))[:, :, ::-1].transpose(2, 0, 1)[None].copy()) for s in sec]
+    return [names[i] for i in np.linspace(0, len(names) - 1, n).astype(int)]
+
+
+def oku(bolum_dir, s):
+    return cv2.imread(str(bolum_dir / "goruntuler" / s))[:, :, ::-1].transpose(2, 0, 1)[None].copy()
+
+
+def kareler(veri, bolumler, n):
+    """n kareyi bölümlere eşit paylaştırır (artan ilk bölümlere)."""
+    pay = [n // len(bolumler) + (i < n % len(bolumler)) for i in range(len(bolumler))]
+    return [(s, oku(veri / b, s)) for b, k in zip(bolumler, pay) for s in secim(veri / b, k)]
 
 
 def main():
@@ -60,6 +70,8 @@ def main():
     ap.add_argument("--artifacts", default=str(KOK / "model" / "artifacts"))
     ap.add_argument("--veri", default="~/Projects/veri/kroki_seg")
     ap.add_argument("--kalib-kare", type=int, default=50)
+    ap.add_argument("--kalib-bolum", nargs="+", default=["egitim", "egitim_nyu"])
+    ap.add_argument("--dogrula-bolum", nargs="+", default=["dogrulama", "dogrulama_nyu"])
     ap.add_argument("--kalib-tekrar", type=int, default=10, help="README: en az 10; kare×tekrar kadar tek çekirdekte ~6 sn öykünme")
     ap.add_argument("--c7x-firmware", default="", help="yalnızca 11_00_08_00 araçlarında: 11_00_00_00")
     ap.add_argument("--dogrula", type=int, default=40, help="derleme sonrası PC öykünmesiyle N doğrulama karesi (0=yok)")
@@ -68,7 +80,7 @@ def main():
 
     tools = os.environ.get("TIDL_TOOLS_PATH")
     if not tools or not Path(tools, "tidl_model_import_onnx.so").exists():
-        sys.exit("TIDL_TOOLS_PATH ayarlı değil ya da yanlış (…/tidl_tools_11_00_08_00/tidl_tools)")
+        sys.exit("TIDL_TOOLS_PATH ayarlı değil ya da yanlış (…/tidl_tools_11_00_06_00/tidl_tools)")
     if tools not in os.environ.get("LD_LIBRARY_PATH", "").split(":"):  # dlopen yolu süreç başında okunur
         os.environ["LD_LIBRARY_PATH"] = tools + ":" + os.environ.get("LD_LIBRARY_PATH", "")
         os.execv(sys.executable, [sys.executable] + sys.argv)
@@ -82,7 +94,7 @@ def main():
     so = rt.SessionOptions()
     so.log_severity_level = 3
     if a.sadece_dogrula:
-        return dogrula(rt, so, onnx_yol, tools, art, veri, gunluk, a.dogrula)
+        return dogrula(rt, so, onnx_yol, tools, art, veri, gunluk, a.dogrula, a.dogrula_bolum)
     if art.exists():
         shutil.rmtree(art)
     art.mkdir(parents=True)
@@ -103,7 +115,7 @@ def main():
     print("derleme seçenekleri:", opts, flush=True)
     onnx.shape_inference.infer_shapes_path(onnx_yol, onnx_yol)
     gunluk.unlink(missing_ok=True)
-    kal = kareler(veri / "egitim", a.kalib_kare)
+    kal = kareler(veri, a.kalib_bolum, a.kalib_kare)
     print(f"derleniyor ({len(kal)} kalibrasyon karesi, {a.kalib_tekrar} tekrar); ayrıntı: {gunluk}", flush=True)
     t0 = time.time()
     with gunluge(gunluk):
@@ -132,11 +144,11 @@ def main():
     if a.dogrula > 0:  # derleme ve çıkarım aynı süreçte olmaz (TI örnekleri de ayrı süreç kullanıyor)
         import subprocess
         r = subprocess.run([sys.executable, __file__, "--sadece-dogrula", "--onnx", onnx_yol, "--artifacts", str(art),
-                            "--veri", str(veri), "--dogrula", str(a.dogrula)])
+                            "--veri", str(veri), "--dogrula", str(a.dogrula), "--dogrula-bolum", *a.dogrula_bolum])
         sys.exit(r.returncode)
 
 
-def dogrula(rt, so, onnx_yol, tools, art, veri, gunluk, n):
+def dogrula(rt, so, onnx_yol, tools, art, veri, gunluk, n, bolumler):
     """PC öykünmesi (C7x/MMA ile bit-uyumlu): nicemlenmiş modelin doğruluğunu float ONNX ile karşılaştırır."""
     if True:
         with gunluge(gunluk):
@@ -146,23 +158,23 @@ def dogrula(rt, so, onnx_yol, tools, art, veri, gunluk, n):
         if "TIDLExecutionProvider" not in ex.get_providers():
             sys.exit("HATA: TIDLExecutionProvider açılamadı (öykünme CPU'ya düştü); günlüğe bakın")
         cpu_s = rt.InferenceSession(onnx_yol, providers=["CPUExecutionProvider"])
-        names = [r["dosya"] for r in csv.DictReader(open(veri / "dogrulama" / "liste.csv"))]
-        sec = [names[i] for i in np.linspace(0, len(names) - 1, n).astype(int)]
-        conf = {"float": np.zeros((2, 2), np.int64), "tidl": np.zeros((2, 2), np.int64)}
-        for s in sec:
-            x = cv2.imread(str(veri / "dogrulama" / "goruntuler" / s))[:, :, ::-1].transpose(2, 0, 1)[None].copy()
-            gt = cv2.imread(str(veri / "dogrulama" / "maskeler" / s), cv2.IMREAD_UNCHANGED)
-            v = gt != 255
-            giris = ex.get_inputs()[0].name
-            for k, se in (("float", cpu_s), ("tidl", ex)):
-                with gunluge(gunluk):
-                    p = se.run(None, {giris: x})[0].reshape(gt.shape)
-                np.add.at(conf[k], (gt[v].astype(int), p[v].astype(int)), 1)
-        for k, c in conf.items():
-            tp = np.diag(c).astype(float)
-            iou = tp / np.maximum(c.sum(0) + c.sum(1) - tp, 1)
-            print(f"doğrulama ({len(sec)} kare) {k:5s}: mIoU {iou.mean() * 100:.2f}%  "
-                  f"[engel {iou[0] * 100:.1f}%, zemin {iou[1] * 100:.1f}%]", flush=True)
+        giris = ex.get_inputs()[0].name
+        for b in bolumler:
+            sec = secim(veri / b, n)
+            conf = {"float": np.zeros((2, 2), np.int64), "tidl": np.zeros((2, 2), np.int64)}
+            for s in sec:
+                x = oku(veri / b, s)
+                gt = cv2.imread(str(veri / b / "maskeler" / s), cv2.IMREAD_UNCHANGED)
+                v = gt != 255
+                for k, se in (("float", cpu_s), ("tidl", ex)):
+                    with gunluge(gunluk):
+                        p = se.run(None, {giris: x})[0].reshape(gt.shape)
+                    np.add.at(conf[k], (gt[v].astype(int), p[v].astype(int)), 1)
+            for k, c in conf.items():
+                tp = np.diag(c).astype(float)
+                iou = tp / np.maximum(c.sum(0) + c.sum(1) - tp, 1)
+                print(f"{b} ({len(sec)} kare) {k:5s}: mIoU {iou.mean() * 100:.2f}%  "
+                      f"[engel {iou[0] * 100:.1f}%, zemin {iou[1] * 100:.1f}%]", flush=True)
 
 
 if __name__ == "__main__":

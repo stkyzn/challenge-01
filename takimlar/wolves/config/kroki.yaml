@@ -10,13 +10,29 @@ imu_kalibrasyon:
   - - 0.007966
     - 0.242392
     - 0.970146
-  aciklama: 'a_kamera = R_cam_imu @ a_imu (ham accelerometer.txt ekseni -> kamera optik çerçevesi: x sağ, y görüntüde
-    aşağı, z ileri). Dönüş sonrası durgun ivme dünya-aşağı yönünü gösterir.'
+  aciklama: 'a_kamera = R_cam_imu @ a_imu (ham accelerometer.txt ekseni -> kamera optik çerçevesi: x sağ, y görüntüde aşağı,
+    z ileri). Dönüş sonrası durgun ivme dünya-aşağı yönünü gösterir.'
   serbestlik_derecesi: 2
-  sinir: Yerçekimi ekseni etrafındaki 3. bileşen 0 kabul edildi (pioneer_360'ta eğim <1° değiştiği için gözlenemez).
-    Eğimin büyük değiştiği sahnelerde ek hata olabilir; bkz. docs/olcumler.md.
+  sinir: Yerçekimi ekseni etrafındaki 3. bileşen 0 kabul edildi (pioneer_360'ta eğim <1° değiştiği için gözlenemez). Eğimin
+    büyük değiştiği sahnelerde ek hata olabilir; bkz. docs/olcumler.md.
   kaynak: 'TUM fr2/pioneer_360: accelerometer.txt + groundtruth.txt; araclar/kamera_imu_kalib.py'
   donus_acisi_deg: 14.132
   kalan_aci_medyan_deg: 1.14
   kalan_aci_p95_deg: 2.71
   tarih: '2026-12-01'
+zemin_duzeltme:
+  R:
+  - - 0.999984
+    - -0.005603
+    - -0.000603
+  - - 0.005592
+    - 0.999853
+    - -0.016197
+  - - 0.000694
+    - 0.016194
+    - 0.999869
+  aciklama: a_kamera = R @ R_cam_imu @ a_imu. IMU aşağı yönünü Kinect derinliğinden oturtulan zemin düzlemi normaline çeviren
+    sabit dönüş (mocap dikeyi zemin normaliyle ~1° farklı).
+  aci_deg: 0.983
+  kaynak: araclar/ipm_dogrula.py --duzeltme-yaz rgbd_dataset_freiburg2_pioneer_360 (60 kare, tau 1.0)
+  tarih: '2026-12-07'
