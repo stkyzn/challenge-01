@@ -33,13 +33,20 @@ def katı_2b(a, b, esik=0.03, tekrar=200, rng=None):
         R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
         return th, ca - R @ cb, R
 
-    en_iyi = None
-    for _ in range(tekrar):
-        i = rng.choice(n, 2, replace=False)
-        th, t, R = oturt(i)
-        ic = np.linalg.norm(a - (b @ R.T + t), axis=1) < esik
-        if en_iyi is None or ic.sum() > en_iyi.sum():
-            en_iyi = ic
+    # Tüm adaylar tek seferde (kartta A53'te Python döngüsü ~250 ms/kare idi): farklı indeksli rastgele çiftler,
+    # 2 noktadan katı dönüşüm, (tekrar, N) artık matrisi; en çok iç noktalı aday (eşitlikte ilki).
+    i1 = rng.integers(0, n, tekrar)
+    i2 = (i1 + rng.integers(1, n, tekrar)) % n
+    A, B = a[np.stack([i1, i2], 1)], b[np.stack([i1, i2], 1)]          # (K, 2, 2)
+    ca, cb = A.mean(1), B.mean(1)
+    H = np.einsum("kni,knj->kij", B - cb[:, None], A - ca[:, None])
+    th = np.arctan2(H[:, 0, 1] - H[:, 1, 0], H[:, 0, 0] + H[:, 1, 1])
+    c, s = np.cos(th)[:, None], np.sin(th)[:, None]
+    tx = ca[:, :1] - (c * cb[:, :1] - s * cb[:, 1:])
+    ty = ca[:, 1:] - (s * cb[:, :1] + c * cb[:, 1:])
+    bx, by = b[:, 0][None], b[:, 1][None]
+    ic = (a[:, 0][None] - (c * bx - s * by + tx)) ** 2 + (a[:, 1][None] - (s * bx + c * by + ty)) ** 2 < esik * esik
+    en_iyi = ic[int(np.argmax(ic.sum(1)))]
     if en_iyi.sum() < 3:
         return None
     th, t, _ = oturt(np.nonzero(en_iyi)[0])

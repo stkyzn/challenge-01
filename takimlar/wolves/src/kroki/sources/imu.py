@@ -54,7 +54,8 @@ class CsvImu:
         if acc.ndim != 2 or acc.shape[1] != 4 or len(acc) < 2:
             raise ValueError(f"accelerometer.txt okunamadı: {d}")
         acc = acc[np.argsort(acc[:, 0], kind="stable")]
-        self.t, self.a = acc[:, 0], acc[:, 1:4]
+        self.t, self.a = acc[:, 0].copy(), acc[:, 1:4].copy()
+        self._sutun = [np.ascontiguousarray(self.a[:, k]) for k in range(3)]  # interp her çağrıda kopyalamasın
         self.frame_t = np.array([float(r[0]) for r in _load_tum(d / "rgb.txt", 1)])
         if len(self.frame_t) == 0:
             raise ValueError(f"rgb.txt boş: {d}")
@@ -80,8 +81,9 @@ class CsvImu:
         return i, err
 
     def accel_at(self, stamp):
-        """Gerçek (TUM) zamandaki ivme (3,), m/s²: accelerometer.txt'den lineer interpolasyon."""
-        return np.array([np.interp(stamp, self.t, self.a[:, k]) for k in range(3)])
+        """Gerçek (TUM) zamandaki ivme, m/s²: accelerometer.txt'den lineer interpolasyon.
+        stamp sayıysa (3,), diziyse (n, 3) döner (kare başına tek çağrı: kartta adım başına çağrı ~1,4 ms)."""
+        return np.stack([np.interp(stamp, self.t, c) for c in self._sutun], axis=-1)
 
     def for_frame(self, i, pts_err=0.0):
         i = min(max(int(i), 0), self.n_frames - 1)

@@ -174,3 +174,18 @@ pay ile kırpma; keşif hedefi; yön önerisi), `src/kroki/tools/kroki_demo.py` 
   aynı yol ve maliyet (908,564): **Python 250 ms → C 7,1 ms (35×)**, maliyet haritası dahil. Kartta (A53) ölçülecek.
 - `src/kroki/app.py` PC'de (CPU modeli, pioneer_360.mp4 + TUM ivme): kaynak hızında 16–18 FPS, model 8–10 ms, tutum+IPM+odometri+kroki
   13–22 ms, pano 7 ms, A* (ayrı iş parçacığı) 4–14 ms. Kartta ölçülecek (TIDL + ARM).
+
+## app.py kartta ilk uçtan uca ölçüm (7 Ara 2026, T3-GEM-O1)
+
+pioneer_360.mp4 (17 FPS kaynak) + TUM ivme, `--yayin 8080` (pano dahil), 60 sn; model TIDL (124/124 C7x, yeni artifacts).
+Aşama süreleri ms/kare (1 sn ortalamaları, kararlı bölge). Darboğazlar kartta `python3 -m cProfile` ile bulundu.
+
+| Adım | FPS | model | kroki (tutum+odometri+IPM+grid) | pano | A* (ayrı iş parçacığı) |
+|---|---|---|---|---|---|
+| İlk hâl | 0,3 | 20 | ~3000 | 65–80 | 35–60 (Python!) |
+| `CsvImu.accel_at` kare başına tek vektörel çağrı (önce her 5 ms IMU adımında 3× `np.interp`, ~1,4 ms/çağrı; kare atlandıkça adım sayısı büyüyüp kendini besliyordu) | 0,6–1,9 | 20–36 | 230–1200 | 75–500 | 2800–5200 |
+| aarch64 `.so` geri (rsync `--delete` siliyordu → A* Python'a düşüp GIL'i tutuyordu) | 2,4–6,4 | 20 | 60–310 | 80 | 75–280 |
+| RANSAC (`odometry.katı_2b`) vektörel: 200 aday tek (200×N) matrisle (Python döngüsü ~250 ms/çağrı) | **5,2–5,9** | 20 | **70–90** | 80 | 55–70 |
+
+- RANSAC değişikliği doğruluğu değiştirmedi: pioneer_360 ATE 0,821 → 0,826 m (örnekleme farkı); sentetik %30 aykırıda dönüşüm tam bulundu.
+- Kalan: kroki 70–90 ms (cProfile: goodFeaturesToTrack ~19 ms, LK ~12 ms, izdüşüm/grid), pano 80 ms (yalnızca görüntüleme).

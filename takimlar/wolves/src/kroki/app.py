@@ -173,8 +173,9 @@ def main():
             if imu is not None:
                 s = imu.for_media_time(pos if pos is not None else 0.0)
                 bas_t = t_imu + 0.005 if t_imu is not None else s.t - 3.0
-                for tt in np.arange(bas_t, s.t + 1e-9, 0.005):
-                    tutum.guncelle(imu.accel_at(tt), tt)
+                tts = np.arange(bas_t, s.t + 1e-9, 0.005)
+                for tt, acc in zip(tts, imu.accel_at(tts)):
+                    tutum.guncelle(acc, tt)
                 t_imu, g, t_odo, egim = s.t, tutum.g, s.t, tutum.egim
             else:
                 g, t_odo, egim = g_sbt, ts, None

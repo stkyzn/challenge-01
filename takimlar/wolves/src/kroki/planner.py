@@ -24,6 +24,9 @@ if _so.exists():
     _LIB.kroki_astar.restype = ctypes.c_int
     _LIB.kroki_astar.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                  ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+else:
+    import warnings
+    warnings.warn(f"{_so.name} yok: A* Python sürümüyle çalışacak (~35x yavaş); araclar/c_derle.sh ile derleyin")
 
 KOMSU = [(-1, -1, math.sqrt(2)), (-1, 0, 1.0), (-1, 1, math.sqrt(2)), (0, -1, 1.0), (0, 1, 1.0),
          (1, -1, math.sqrt(2)), (1, 0, 1.0), (1, 1, math.sqrt(2))]
