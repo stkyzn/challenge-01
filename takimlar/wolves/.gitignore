@@ -5,3 +5,4 @@ __pycache__/
 model/artifacts/tempDir/
 model/derleme_gunlugu.txt
 .claude/settings.local.json
+src/kroki/c/*.so

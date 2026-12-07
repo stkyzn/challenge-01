@@ -18,15 +18,15 @@ import cv2
 import numpy as np
 
 from kroki.attitude import Tutum, yukle_R_cam_imu
-from kroki.geometry import KusBakisi, K_olcekle, ciz
+from kroki.geometry import KusBakisi, K_olcekle
 from kroki.occupancy import Kroki
 from kroki.odometry import ZeminOdometri
 from kroki.planner import Planlayici, yon_onerisi
 from kroki.sources.imu import CsvImu
+from kroki.viz import kroki_ciz, pano
 
 KOK = Path(__file__).resolve().parents[3]
 K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])
-RENK = np.array([[40, 40, 230], [40, 200, 40]], np.uint8)  # BGR
 
 
 def quat_R(q):
@@ -49,42 +49,6 @@ def gt_pozlari(d, damgalar):
     c, s = math.cos(-a0), math.sin(-a0)
     dx, dy = out[:, 0] - x0, out[:, 1] - y0
     return np.c_[c * dx - s * dy, s * dx + c * dy, np.unwrap(out[:, 2]) - a0]
-
-
-def kroki_ciz(kr, sinif, yasak, iz, poz, yol, hedef, boyut=576, gorus_m=10.0):
-    """Robot merkezli gorus_m × gorus_m pencere."""
-    n = int(round(gorus_m / kr.s))
-    r, c, _ = kr.dunyadan(np.array([poz[:2]]))
-    r0, c0 = int(r[0]) - n // 2, int(c[0]) - n // 2
-    img = np.full((n, n, 3), 128, np.uint8)
-    rr0, cc0 = max(r0, 0), max(c0, 0)
-    rr1, cc1 = min(r0 + n, kr.n), min(c0 + n, kr.n)
-    parca = np.full((rr1 - rr0, cc1 - cc0, 3), 128, np.uint8)
-    sn, ys = sinif[rr0:rr1, cc0:cc1], yasak[rr0:rr1, cc0:cc1]
-    parca[sn == 0] = (255, 255, 255)
-    parca[(sn != 1) & ys] = (190, 190, 255)              # robot yarıçapı kadar şişirilmiş bölge
-    parca[sn == 1] = (0, 0, 0)
-    img[rr0 - r0:rr1 - r0, cc0 - c0:cc1 - c0] = parca
-    k = boyut / n
-    img = cv2.resize(img, (boyut, boyut), interpolation=cv2.INTER_NEAREST)
-
-    def px(rc):
-        rc = np.asarray(rc, np.float64).reshape(-1, 2)
-        return np.c_[(rc[:, 1] - c0 + 0.5) * k, (rc[:, 0] - r0 + 0.5) * k].astype(np.int32)
-
-    if len(iz) > 1:
-        ri, ci, _ = kr.dunyadan(np.array(iz)[:, :2])
-        cv2.polylines(img, [px(np.c_[ri, ci])], False, (200, 120, 0), 2, cv2.LINE_AA)
-    if yol:
-        cv2.polylines(img, [px(yol)], False, (0, 170, 0), 3, cv2.LINE_AA)
-    if hedef is not None:
-        cv2.drawMarker(img, tuple(px([hedef])[0]), (0, 120, 255), cv2.MARKER_STAR, 22, 2)
-    p = px(np.c_[r, c])[0]
-    uc = (int(p[0] + 18 * math.cos(poz[2])), int(p[1] - 18 * math.sin(poz[2])))
-    cv2.arrowedLine(img, tuple(p), uc, (255, 0, 255), 3, cv2.LINE_AA, tipLength=0.4)
-    cv2.line(img, (10, boyut - 12), (10 + int(1 / kr.s * k), boyut - 12), (0, 0, 0), 2)
-    cv2.putText(img, "1 m", (10, boyut - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
-    return img
 
 
 def main():
@@ -152,27 +116,16 @@ def main():
             continue
         _, yasak, _ = pl.maliyet(sinif)
         sag = kroki_ciz(kr, sinif, yasak, iz, poz, yol, hedef)
-        kam = cv2.addWeighted(bgr, 0.55, RENK[np.minimum(m, 1)], 0.45, 0)
-        cv2.putText(kam, f"egim {tutum.egim:+.1f} derece", (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                    (255, 255, 255), 1, cv2.LINE_AA)
-        yb = ciz(yerel, olcek=3)
-        yb = cv2.resize(yb, (int(yb.shape[1] * 288 / yb.shape[0]), 288), interpolation=cv2.INTER_NEAREST)
-        alt = np.full((288, 512, 3), 40, np.uint8)
-        alt[:, (512 - yb.shape[1]) // 2:(512 - yb.shape[1]) // 2 + yb.shape[1]] = yb
-        sol = np.vstack([kam, alt])
-        pano = np.hstack([sol, sag])
         hedef_ad = "giris (baslangic)" if a.hedef == "baslangic" else "kesif"
-        for i, t in enumerate([f"KROKI  poz: {'zemin odometrisi' if gtp is None else 'mocap (yedek)'}  hedef: {hedef_ad}",
-                               f"oneri: {oneri}"]):
-            cv2.putText(pano, t, (520, 22 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 3, cv2.LINE_AA)
-            cv2.putText(pano, t, (520, 22 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+        p = pano(bgr, m, yerel, sag, [f"KROKI  poz: {'zemin odometrisi' if gtp is None else 'mocap (yedek)'}  "
+                                      f"hedef: {hedef_ad}", f"oneri: {oneri}"], egim=tutum.egim)
         if yaz is None:
             yaz = cv2.VideoWriter(str(Path(a.cikis).expanduser()), cv2.VideoWriter_fourcc(*"mp4v"), 20,
-                                  (pano.shape[1], pano.shape[0]))
-        yaz.write(pano)
+                                  (p.shape[1], p.shape[0]))
+        yaz.write(p)
     if yaz is not None:
         yaz.release()
-        cv2.imwrite(str(Path(a.cikis).expanduser().with_suffix(".jpg")), pano)
+        cv2.imwrite(str(Path(a.cikis).expanduser().with_suffix(".jpg")), p)
     ms = {k: 1000 * np.mean(v) if v else 0 for k, v in sure.items()}
     print(f"{len(rows)} kare | PC süreleri (ort): model {ms['model']:.1f} ms (CPU), odometri+kroki {ms['kroki']:.1f} ms, "
           f"A* {ms['astar']:.1f} ms ({len(sure['astar'])} kez) | son öneri: {oneri}")

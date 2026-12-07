@@ -6,12 +6,24 @@
   Bilinmeyen hücre: bilinmeyen="pahali" → c(n) · bilinmeyen_kat; "yasak" → girilmez.
   Sezgisel: Öklid uzaklığı (hücre) — c(n) ≥ 1 olduğu için kabul edilebilir (optimal yol).
 Planlama, bilinen bölgenin sınır kutusu + pay ile kırpılmış alt gridde yapılır (hız).
+A* çekirdeği C'de (src/kroki/c/astar.c, araclar/c_derle.sh); .so yoksa aynı algoritmanın Python sürümü kullanılır.
 """
+import ctypes
 import heapq
 import math
+import platform
+from pathlib import Path
 
 import cv2
 import numpy as np
+
+_LIB = None
+_so = Path(__file__).resolve().parent / "c" / f"libkroki_astar_{platform.machine()}.so"
+if _so.exists():
+    _LIB = ctypes.CDLL(str(_so))
+    _LIB.kroki_astar.restype = ctypes.c_int
+    _LIB.kroki_astar.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                 ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
 
 KOMSU = [(-1, -1, math.sqrt(2)), (-1, 0, 1.0), (-1, 1, math.sqrt(2)), (0, -1, 1.0), (0, 1, 1.0),
          (1, -1, math.sqrt(2)), (1, 0, 1.0), (1, 1, math.sqrt(2))]
@@ -19,8 +31,9 @@ KOMSU = [(-1, -1, math.sqrt(2)), (-1, 0, 1.0), (-1, 1, math.sqrt(2)), (0, -1, 1.
 
 class Planlayici:
     def __init__(self, hucre=0.05, r_robot=0.25, lam=10.0, sigma=0.3, bilinmeyen="pahali", bilinmeyen_kat=4.0,
-                 pay_m=1.0):
+                 pay_m=1.0, c_kullan=True):
         self.s, self.r, self.lam, self.sigma = hucre, r_robot, lam, sigma
+        self.c = c_kullan and _LIB is not None
         self.bilinmeyen, self.bk = bilinmeyen, bilinmeyen_kat
         self.pay = int(round(pay_m / hucre))
 
@@ -50,8 +63,20 @@ class Planlayici:
         yasak[max(b[0] - rr, 0):b[0] + rr + 1, max(b[1] - rr, 0):b[1] + rr + 1] = False
         if yasak[h]:
             return None
-        yol = self._astar(cost, yasak, b, h)
+        yol = self._astar_c(cost, yasak, b, h) if self.c else self._astar(cost, yasak, b, h)
         return None if yol is None else [(r + r0, c + c0) for r, c in yol]
+
+    @staticmethod
+    def _astar_c(cost, yasak, b, h):
+        cost = np.ascontiguousarray(cost, np.float32)
+        yasak = np.ascontiguousarray(yasak, np.uint8)
+        H, W = cost.shape
+        out = np.empty(H * W, np.int32)
+        L = _LIB.kroki_astar(cost.ctypes.data, yasak.ctypes.data, H, W, int(b[0]), int(b[1]), int(h[0]), int(h[1]),
+                             out.ctypes.data, H * W)
+        if L < 0:
+            return None
+        return [divmod(int(i), W) for i in out[:L]]
 
     @staticmethod
     def _astar(cost, yasak, b, h):

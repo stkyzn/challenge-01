@@ -167,3 +167,10 @@ pay ile kırpma; keşif hedefi; yön önerisi), `src/kroki/tools/kroki_demo.py` 
   A* 87–109 ms (her 10 karede bir). Kartta A* ARM'da birkaç kat yavaş olacak → app.py'de ayrı iş parçacığı ya da 10 cm planlama gridi.
 - Görsel: `~/Projects/videolar/kroki_slam_odo.mp4` (zemin odometrisi) ve `kroki_slam_gt.mp4` (mocap, karşılaştırma). Mocap'li
   krokide kasalar keskin; odometrili krokide yaw sürüklenmesi nedeniyle engeller bulanık/çift, ama yol planı tutarlı.
+
+## A* C çekirdeği ve app.py (7 Ara 2026, PC)
+
+- `src/kroki/c/astar.c` (ctypes; `araclar/c_derle.sh`, .so git dışında, yoksa Python'a düşer). 300×300 sentetik grid (engel + %15 bilinmeyen),
+  aynı yol ve maliyet (908,564): **Python 250 ms → C 7,1 ms (35×)**, maliyet haritası dahil. Kartta (A53) ölçülecek.
+- `src/kroki/app.py` PC'de (CPU modeli, pioneer_360.mp4 + TUM ivme): kaynak hızında 16–18 FPS, model 8–10 ms, tutum+IPM+odometri+kroki
+  13–22 ms, pano 7 ms, A* (ayrı iş parçacığı) 4–14 ms. Kartta ölçülecek (TIDL + ARM).
