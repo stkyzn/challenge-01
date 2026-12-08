@@ -22,6 +22,13 @@ class Kroki:
         self.l_bos, self.l_dolu, self.l_min, self.l_max = l_bos, l_dolu, l_min, l_max
         self.menzil = menzil                          # yerelde bundan uzak boş hücreler işlenmez
 
+    def geometri(self):
+        """Log-odds dizisi olmadan kopya (hücre/çevrim için yeterli; pano sürecine ucuz gönderim)."""
+        g = Kroki.__new__(Kroki)
+        g.__dict__.update(self.__dict__)
+        g.L = None
+        return g
+
     def dunyadan(self, xy):
         """(N, 2) metre → (satır, sütun) tamsayı ve grid içinde mi maskesi."""
         xy = np.asarray(xy, np.float64).reshape(-1, 2)

@@ -15,7 +15,8 @@ Kural: Bir işi donanıma taşıdıysan, önce/sonra ölçümünü `docs/olcumle
 | **C7x+MMA #1** | Zemin segmentasyonu | onnxruntime + `TIDLExecutionProvider` | Segmentasyonla | ✅ 19,9 ms/kare (H3, 5 Ara) |
 | **C7x+MMA #2** | 2. model ya da paralel çıkarım | TIDL çok çekirdek seçenekleri (belgeden doğrula) | 14–15 Ara | ⬜ |
 | **VPAC-LDC** | Lens bozulması düzeltme | `tiovxldc` | Kalibrasyondan sonra | ⬜ |
-| **DMPAC-DOF** | Optik akış → hareket halinde kroki | `tiovxpyramid` + `tiovxdelay` + `tiovxdof` | 14–15 Ara | ⬜ |
+| **DMPAC-DOF** | Optik akış → zemin odometrisi | `tiovxpyramid` + `tiovxdelay` + `tiovxdof` | 14–15 Ara | ✅ 8 Ara: odometri akışı 22 ms (LK) → 1,4 ms; ATE 0,95 → 0,50 m (olcumler.md) |
+| **VPU (kodlama)** | Pano kaydı H.264 | `tiovxdlcolorconvert` + `v4l2h264enc` (`src/kroki/kayit.py`) | Demo | ✅ 8 Ara: 1088×576, mp4 hatasız |
 | **Mosaic** | Kamera / maske / kroki panellerini birleştirme | `tiovxmosaic` | Arayüz aşamasında | ⬜ |
 | **4× A53** | Çekirdek sabitleme (bkz. bölüm 3) | `os.sched_setaffinity`, `SCHED_FIFO` | IMU ile | ⬜ |
 | **R5F** | IMU'yu Linux'tan bağımsız okuma + RPMsg | MCU+ SDK, device tree | Final (Ocak) | ⬜ |
@@ -55,6 +56,15 @@ t. ! queue ! dof.current_sink
 tiovxdof name=dof ! appsink        (görselleştirme: tiovxdofviz)
 ```
 Pad adları ve parametreler sürüme göre değişebilir: `gst-inspect-1.0 tiovxdof` ile doğrula.
+
+**Kartta denendi (8 Ara 2026, SDK 11):** TI öğelerinin hiçbiri GRAY8 üretmiyor (tiovxmultiscaler/tiovx(dl)colorconvert); NV12 →
+`videoconvert` → GRAY8 (yalnızca Y düzlemi) → `tiovxpyramid`. Piramit kendiliğinden `levels=1` anlaşıyor; `levels=4` filtresi
+tiovxdelay → `dof.delayed_sink` bağlantısında reddediliyor (nedeni açık). 512x288'de çözme+ölçek+piramit+DOF ~93 FPS (`fakesink`).
+Çıktı: `application/x-dof-tiovx`, VX_DF_IMAGE_U32, satır dolgusu yok (W*H*4 bayt). Yorum ve doğruluk: `araclar/dof_dogrula.py`, olcumler.md.
+
+**Uyarı:** DOF/TIOVX kullanan süreç `os._exit` ya da `kill -KILL` ile bitirilirse TIOVX kilitlenir: sonraki süreçler
+"Unable to init TIOVX module" alır, VPU dmesg'de "result not ready" verir → kart yeniden başlatılmalı. Hattı yarıda NULL'a almak
+da takılabiliyor; güvenli yol EOS'a kadar boşaltıp kapatmak.
 Kullanım: Zemin bölgesindeki akış vektörlerinden ileri öteleme tahmini + jiroskop yönü → kroki biriktirme.
 
 ### 2.4 Tek ekran (Mosaic) (arayüz)

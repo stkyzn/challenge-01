@@ -42,8 +42,19 @@ def main():
     ap.add_argument("--adim", type=int, default=1, help="her N. kare (kare hızını düşürme denemesi)")
     ap.add_argument("--sinir", type=int, default=0, help="ilk N kare (0 = hepsi)")
     ap.add_argument("--cizim", default="")
+    ap.add_argument("--poz-csv", default="",
+                    help="model çalıştırmadan, kroki.app --poz-kayit CSV'sini değerlendir (ör. kartta DOF'lu odometri)")
     a = ap.parse_args()
     d = Path(a.tum).expanduser()
+    if a.poz_csv:
+        P = np.loadtxt(Path(a.poz_csv).expanduser(), delimiter=",", skiprows=1, ndmin=2)
+        frame_t = np.array([float(l.split()[0]) for l in (d / "rgb.txt").read_text().splitlines()
+                            if l.strip() and not l.startswith("#")])
+        rel = frame_t - frame_t[0]
+        i = np.clip(np.searchsorted(rel, P[:, 0]), 1, len(rel) - 1)
+        i = np.where(np.abs(rel[i - 1] - P[:, 0]) < np.abs(rel[i] - P[:, 0]), i - 1, i)   # medya zamanı → TUM karesi
+        degerlendir(d, frame_t[i], P[:, 1:4], len(P), None, a.cizim)
+        return
 
     import onnxruntime as ort
     sess = ort.InferenceSession(a.onnx, providers=["CPUExecutionProvider"])
@@ -56,7 +67,6 @@ def main():
 
     rows = [l.split() for l in (d / "rgb.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
     rows = rows[::a.adim][: a.sinir or None]
-    gt = np.loadtxt(d / "groundtruth.txt", comments="#")
     tahmin, damga = [], []
     t_son = None
     for k, (ts, yol) in enumerate(rows):
@@ -69,8 +79,11 @@ def main():
         p = odo.guncelle(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), m, tutum.g, ts)
         tahmin.append(p)
         damga.append(ts)
-    tahmin, damga = np.array(tahmin), np.array(damga)
+    degerlendir(d, np.array(damga), np.array(tahmin), len(rows), odo.reddedilen, a.cizim)
 
+
+def degerlendir(d, damga, tahmin, n_kare, reddedilen, cizim):
+    gt = np.loadtxt(d / "groundtruth.txt", comments="#")
     # gerçek: damgaya en yakın mocap pozu (|dt| < 20 ms)
     j = np.clip(np.searchsorted(gt[:, 0], damga), 1, len(gt) - 1)
     j = np.where(np.abs(gt[j - 1, 0] - damga) < np.abs(gt[j, 0] - damga), j - 1, j)
@@ -89,14 +102,14 @@ def main():
     dyaw = np.angle(np.exp(1j * (np.unwrap(T[:, 2]) + th - np.unwrap(gyaw))))
     dyaw -= dyaw[0]
     toplam_don = np.abs(np.diff(np.unwrap(gyaw))).sum()
-    print(f"{d.name}: {len(rows)} kare ({len(rows) / (damga[-1] - damga[0]):.1f} Hz), {ok.sum()} gerçekle eşleşti, "
-          f"reddedilen adım {odo.reddedilen}")
+    print(f"{d.name}: {n_kare} kare ({n_kare / (damga[-1] - damga[0]):.1f} Hz), {ok.sum()} gerçekle eşleşti"
+          + (f", reddedilen adım {reddedilen}" if reddedilen is not None else ""))
     print(f"gerçek yol {yol_g:.2f} m, tahmin {yol_t:.2f} m (ölçek oranı {yol_t / yol_g:.3f}); "
           f"toplam dönüş {math.degrees(toplam_don):.0f}°")
     print(f"ATE (konum hatası) RMSE {math.sqrt((e ** 2).mean()):.3f} m, medyan {np.median(e):.3f} m, "
           f"son {e[-1]:.3f} m  → yol başına %{math.sqrt((e ** 2).mean()) / yol_g * 100:.1f}")
     print(f"yaw hatası: son {math.degrees(dyaw[-1]):+.1f}°, en büyük |{math.degrees(np.abs(dyaw).max()):.1f}|°")
-    if a.cizim:
+    if cizim:
         o = 60
         allp = np.vstack([gxy, hiz])
         lo, hi = allp.min(0) - 0.3, allp.max(0) + 0.3
@@ -113,7 +126,7 @@ def main():
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 1, cv2.LINE_AA)
         cv2.line(img, (o, img.shape[0] - 20), (o + int(s), img.shape[0] - 20), (0, 0, 0), 2)
         cv2.putText(img, "1 m", (o, img.shape[0] - 26), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
-        cv2.imwrite(str(Path(a.cizim).expanduser()), img)
+        cv2.imwrite(str(Path(cizim).expanduser()), img)
 
 
 if __name__ == "__main__":

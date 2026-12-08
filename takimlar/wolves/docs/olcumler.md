@@ -189,3 +189,65 @@ Aşama süreleri ms/kare (1 sn ortalamaları, kararlı bölge). Darboğazlar kar
 
 - RANSAC değişikliği doğruluğu değiştirmedi: pioneer_360 ATE 0,821 → 0,826 m (örnekleme farkı); sentetik %30 aykırıda dönüşüm tam bulundu.
 - Kalan: kroki 70–90 ms (cProfile: goodFeaturesToTrack ~19 ms, LK ~12 ms, izdüşüm/grid), pano 80 ms (yalnızca görüntüleme).
+
+8 Ara, iş parçacıklarına bölme + seyreltme (aynı video, 60 sn, `--yayin 8080`): model ayrı iş parçacığında (n+1. kare n. kare işlenirken),
+pano ayrı iş parçacığında en çok 8 Hz, izdüşüm+grid+plan girdisi 3 karede bir, köşe araması %34 karede (995 karede 341).
+
+| | FPS | atlanan (60 sn) | model | odo (IMU+odometri) | kroki (3 karede bir) | pano (ayrı iş p.) | A* |
+|---|---|---|---|---|---|---|---|
+| 7 Ara (sıralı) | 5,2–5,9 | 652 | 20 | (kroki içinde) | 70–90 | 80 | 55–70 |
+| **8 Ara** | **12,6–15,7** | **88** | 23–25 | 51–72 | 22–29 | 104–125 | 54–86 |
+
+- Ana döngü artık odometriyle sınırlı (~60 ms; PC'de ~4 ms). Paralel iş parçacıkları (pano, A*) A53 çekirdekleri/GIL için yarıştığından
+  odometri ve pano tek başına ölçülenden yavaş. Sonraki adım: optik akışı DMPAC-DOF'a taşımak.
+
+### Odometri: köşe noktası araması her karede değil (8 Ara 2026, PC, `araclar/odometri_dogrula.py`)
+
+İzlenen noktalar sonraki adımın başlangıcı; hâlâ aşındırılmış zemin maskesinde olanlar tutulur. Sayıları **son aramada bulunanın**
+`yenile_oran` katının altına düşünce `goodFeaturesToTrack` yeniden çalışır (sabit 300×oran eşiği dokusuz zeminde her karede tetikleniyordu:
+arama 300 nokta bulamıyor).
+
+| yenile_oran | pioneer_slam ATE | arama | pioneer_360 ATE | arama |
+|---|---|---|---|---|
+| izleme yok | 0,840 m | %100 | 0,811 m* | %100 |
+| 0,5 | 1,414 m | %15 | – | – |
+| 0,7 | 0,880 m | %24 | 1,074 m | %23 |
+| **0,8 (varsayılan)** | 0,951 m | %35 | 0,794 m | %33 |
+
+\* RANSAC vektörel sürümle 0,826 m (örnekleme farkı). Sonuçlar diziden diziye oynak (izleme kaymayı rastgele etkiliyor);
+0,8'de iki dizinin toplam ATE'si +%6, köşe aramalarının ~%65'i kalkıyor.
+
+## 8 Ara 2026: odometri DMPAC-DOF'a taşındı, kapasite 30 FPS kaynakta tavanda
+
+**Darboğaz dökümü (kartta, LK, aşama sayaçları `ZeminOdometri.sure`):** IMU 2,9 · hazırlık 9,8 (köşe arama yapılan karede 20) · LK ileri+geri 20,5 ·
+zemine 3,9 · RANSAC 7,4 ms. Kartta tek başına: LK 100 nokta tek yön 5 ms (piramit kurma 2,4 ms/görüntü), goodFeaturesToTrack 17,7 ms.
+OpenCV 4.5.4 Python bağlaması hazır piramit almıyor (piramit yeniden kullanımı ancak C++'ta; kazanç ≤ ~6 ms → yapılmadı).
+
+**Pano:** kroki_ciz 31 + pano 51 + JPEG 26 ms. Ayrı süreç (spawn) denendi: 30 FPS kaynakta ~20 → ~17,8 FPS (daha kötü) → geri alındı;
+darboğaz GIL değil A53 çekirdekleri. `cv2.setNumThreads` -1/1/2: 19,6 / 19,2 / 19,2 FPS (fark yok).
+
+**DOF doğrulaması (`araclar/dof_dogrula.py`, LK ile karşılaştırma):** U32 piksel, satır dolgusu yok; yön f = sonraki − önceki konum.
+fr1_room (dikey hareket var): DOF/LK oranı x 0,955 y 0,921, korelasyon x 0,957 y 0,923; LK ve DOF |d_y| yüzdelikleri örtüşüyor.
+pioneer_360'ta dikey hareket ~0,5 px olduğu için y oranı gürültüde kalıyordu (çözme hatası değil). Nokta başına fark medyan ~2,5 px.
+
+**Odometri DOF ile** (zemin maskesinde 10 px ızgara, en çok 300 nokta, güven ≥ 8; atlanan karelerde aradaki tüm DOF kareleri zincirlenir):
+pioneer_360 tamamı, kartta, yayın kapalı, poz `--poz-kayit` → PC'de `odometri_dogrula.py --poz-csv`:
+
+| | akış ms | atlanan / 1224 | ATE RMSE | ATE/yol | son yaw hatası |
+|---|---|---|---|---|---|
+| LK (kart) | 22,2 (+ köşe arama 20 ms, karelerin %34'ünde) | 51 | 0,949 m | %5,8 | +38,3° |
+| **DOF (kart)** | **1,4** | **2** | **0,501 m** | **%3,1** | −15,0° |
+| LK (PC, her kare) | – | 0 | 0,794 m | %4,9 | +18,5° |
+
+**Kapasite (30 FPS `pioneer_360_cfr30.mp4`, `--imu sabit:-15,0` — yalnızca hız; bu dosya IMU ile hizalı değil, odometri çoğu adımı reddetti):**
+
+| | LK | DOF |
+|---|---|---|
+| yayın açık | ~19,6 FPS | **29,8 FPS** (27,7–31,3) |
+| yayın yok | ~23 FPS | **30,0 FPS** |
+
+**Kayıt (VPU H.264):** `--kayit` artık `appsrc → tiovxdlcolorconvert → v4l2h264enc → mp4mux`; 1088×576, varsayılan bit hızı ~320 kbit/s,
+ffmpeg ile hatasız çözülüyor, metin okunaklı. Pano çizimi ~110 ms olduğundan kayıt ~8 kare/sn (`--pano-hz 15` istense de).
+
+**TIOVX kilitlenmesi:** DOF hattını kullanan süreci `os._exit` ile bitirmek TIOVX'i kilitledi ("Unable to init TIOVX module", VPU
+"result not ready") → kart yeniden başlatıldı. Güvenli kapanış: EOS gönder, appsink'leri boşaltırken bekle, sonra NULL (~0,1 sn).

@@ -8,7 +8,7 @@ Mimari, formüller, takvim: `docs/KROKI_TALIMATLAR.md`. **Tamamını okuma; sade
 - Geliştirme PC'si: Pardus 25 (Debian 13 tabanlı). Paket komutları Debian'a göre.
 - Kart: T3-GEM-O1 (TI AM67A), Ubuntu 22.04, aarch64, Python 3.10. SSH: `gemstone@192.168.7.2` (USB-C, sabit IP).
 - TIDL root ister: `sudo su` → `source /opt/t3-edgeai-env` (SDK 11_00_00).
-- Kart ortamı: numpy 2.2.6, opencv-python 5.1, onnxruntime-tidl 1.15, tflite_runtime 2.12. **Sistem Python'una pip ile paket kurma/değiştirme.** Bağımlılık gerekiyorsa sabit sürümle `requirements.txt`'ye yaz.
+- Kart ortamı (root + t3-edgeai-env, 8 Ara 2026'da ölçüldü): numpy 1.26.4, OpenCV 4.5.4 (sistem paketi; Python bağlaması piramit girdisi kabul etmez), onnxruntime-tidl 1.15, tflite_runtime 2.12. **Sistem Python'una pip ile paket kurma/değiştirme.** Bağımlılık gerekiyorsa sabit sürümle `requirements.txt`'ye yaz.
 - Kartta gcc var: küçük C kodları kartta derlenebilir; büyük derlemeler PC'de çapraz derlenir.
 - Kamera yok: video `VideoSource` ile `file:` / `v4l2:` / `url:` (telefon akışı) kaynaklarından gelir.
 
