@@ -1,8 +1,9 @@
-"""Tutum: ivmeölçerden kameranın eğimi (pitch) ve yuvarlanması (roll).
+"""Tutum: IMU'dan kameranın eğimi (pitch) ve yuvarlanması (roll).
 
-Karar (1 Ara): eğim TUM accelerometer.txt kaydından (CsvImu). TUM'da jiroskop yok, bu yüzden tamamlayıcı
-filtrenin yalnızca ivme kolu var: alçak geçiren filtre (zaman sabiti tau) titreşimi bastırır.
-Jiroskop eklenirse (kart IMU'su) KROKI_TALIMATLAR.md bölüm 3'teki tamamlayıcı filtre buraya eklenir.
+Canlı (asıl): kartın IMU'su. imu/imu-udp jiroskop + ivme + manyetometreyi Mahony AHRS ile birleştirip
+dünya-aşağı yönünü verir (sources/imu.KartImu.asagi) → ayarla_asagi(). Filtre C tarafında; burada yalnız eksen dönüşü.
+Geliştirme (kamera yokken): TUM accelerometer.txt (CsvImu). TUM'da jiroskop yok, bu yüzden yalnız ivme kolu:
+alçak geçiren filtre (zaman sabiti tau) titreşimi bastırır → guncelle().
 
 Çerçeveler:
   a_kamera = R_cam_imu @ a_imu   (config/kroki.yaml → imu_kalibrasyon; araclar/kamera_imu_kalib.py)
@@ -13,6 +14,15 @@ import math
 from pathlib import Path
 
 import numpy as np
+
+
+def yukle_R_cam_kart_imu(config_yolu):
+    """Kart IMU'su → kamera dönüşü (config → kart_imu; araclar/kart_imu_kalib.py). → (R, ölçüldü mü)."""
+    import yaml
+    c = yaml.safe_load(Path(config_yolu).read_text()).get("kart_imu", {})
+    if "R_cam_imu" not in c:
+        return np.eye(3), False
+    return np.array(c["R_cam_imu"], dtype=np.float64), bool(c.get("olculdu", False))
 
 
 def yukle_R_cam_imu(config_yolu, zemin_duzeltme=True):
@@ -46,6 +56,14 @@ class Tutum:
         n = np.linalg.norm(self._a)
         if n > 1e-6:
             self.g = self._a / n
+        return self.g
+
+    def ayarla_asagi(self, asagi_imu):
+        """AHRS'den gelen birim aşağı vektörü (IMU ekseni) → kamera çerçevesi. Filtre yok (AHRS'de yapıldı)."""
+        g = self.R @ np.asarray(asagi_imu, np.float64)
+        n = np.linalg.norm(g)
+        if n > 1e-6:
+            self.g = g / n
         return self.g
 
     @property

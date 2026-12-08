@@ -8,7 +8,7 @@ import time
 
 import cv2
 
-from kroki.sources.imu import CsvImu
+from tum import CsvImu, K_TUM
 from kroki.sources.video import LatestFrame, open_source
 
 _dur = False

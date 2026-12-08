@@ -4,7 +4,7 @@
 Kartta canlı sürüm app.py'de olacak; bu araç geometri/IMU zincirini görsel olarak sınamak için.
 
     cd takimlar/wolves
-    PYTHONPATH=src ~/Projects/egitim-venv/bin/python -m kroki.tools.kusbakisi \
+    PYTHONPATH=src ~/Projects/egitim-venv/bin/python araclar/kusbakisi.py \
         --video ~/Projects/videolar/pioneer_360.mp4 --tum ~/Projects/videolar/rgbd_dataset_freiburg2_pioneer_360 \
         --cikis ~/Projects/videolar/pioneer_360_kusbakisi.mp4
 """
@@ -16,10 +16,9 @@ import numpy as np
 
 from kroki.attitude import Tutum, yukle_R_cam_imu
 from kroki.geometry import KusBakisi, K_olcekle, ciz
-from kroki.sources.imu import CsvImu
+from tum import CsvImu, K_TUM
 
-KOK = Path(__file__).resolve().parents[3]
-K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])  # ROS varsayılanı, 640x480
+KOK = Path(__file__).resolve().parents[1]
 RENK = np.array([[40, 40, 230], [40, 200, 40]], np.uint8)  # BGR: engel kırmızı, zemin yeşil
 
 

@@ -6,3 +6,5 @@ model/artifacts/tempDir/
 model/derleme_gunlugu.txt
 .claude/settings.local.json
 src/kroki/c/*.so
+imu/imu-udp
+imu/imu_mag_cal.conf

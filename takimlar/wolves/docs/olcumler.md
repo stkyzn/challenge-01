@@ -251,3 +251,75 @@ ffmpeg ile hatasız çözülüyor, metin okunaklı. Pano çizimi ~110 ms olduğu
 
 **TIOVX kilitlenmesi:** DOF hattını kullanan süreci `os._exit` ile bitirmek TIOVX'i kilitledi ("Unable to init TIOVX module", VPU
 "result not ready") → kart yeniden başlatıldı. Güvenli kapanış: EOS gönder, appsink'leri boşaltırken bekle, sonra NULL (~0,1 sn).
+
+## Kart IMU'su (ICM-20948, SPI) canlı (8 Ara 2026, T3-GEM-O1)
+
+`imu/imu-udp --no-calibrate -u 127.0.0.1` (C, Mahony AHRS) + `KartImu` (Python, aynı kartta UDP dinler); kart masada durgun.
+
+| | Değer |
+|---|---|
+| Örnekleme (ODR) / alınan paket | 102,3 Hz / **100,0 Hz** (kayıp yok) |
+| Paket yaşı (uygulama okuduğunda) | ort. 5,1 ms, en çok 10,2 ms |
+| Durgun eğim gürültüsü (20 sn) | medyan 0,000°, p99 0,125°, **en çok 0,135°** |
+| Durgun yaw kayması (manyetometre kalibrasyonsuz) | +0,46° / 10 sn, +0,49° / 10 sn (~0,05°/sn) |
+| Jiroskop sıfır kayması (açılışta ölçülüp çıkarılır) | x +0,30, y +0,75, z +0,06 °/sn |
+
+- AHRS ilk paketlerde birim dördeyden ölçülen yöne sıçrıyor (bu denemede ~180°): `KartImu.bekle()` ilk paketten sonra 1 sn bekliyor.
+- Kart masada roll ≈ +179° okundu: kart ters duruyordu ya da sensör kartın alt yüzünde (ahrs.h "düzken +Z'de +1 g" diyor). Fark etmez: `araclar/kart_imu_kalib.py` takılış yönünü ölçüp düzeltiyor.
+- Bağlam: 0,135° eğim hatası h = 0,5 m'de 4 m uzaklıkta ~%2 mesafe hatası demek (1° → %17).
+
+## Odometride dönüş jiroskoptan (8 Ara 2026)
+
+`ZeminOdometri.guncelle(..., dyaw=)`: dönüş jiroskoptan (kart IMU'su AHRS'i), görüntüden yalnızca öteleme (`oteleme_2b`,
+tek noktalı RANSAC); görsel adım reddedilince de dönüş jiroskoptan. `app.py --imu kart --jiro 1` (varsayılan):
+`KartImu.baslik()` = kamera ileri ekseninin yatay açısı, kare çekildiği andaki IMU örneğinden (2 sn geçmiş).
+
+**BENZETİM (TUM'da jiroskop yok):** `araclar/odometri_dogrula.py --jiro 0.05`: jiroskop = mocap yaw farkı
++ 0,05 °/sn sabit kayma (kart IMU'sunda durgun ölçülen) + adım başına 0,02° gürültü. LK akışı, PC, CPU modeli.
+İşaret: TUM dünyasında z yukarı (kamera +y'nin dünya z'si ort. −0,995); `--jiro-isaret -1` ile ATE 0,14 → 1,53 m (ilk 300 kare) → +1 doğru.
+
+| Dizi | Dönüş kaynağı | ATE RMSE | Yolun %'si | Yaw hatası en büyük | Reddedilen adım |
+|---|---|---|---|---|---|
+| pioneer_360 (16,3 m, 937° dönüş) | görüntü | 0,794 m | %4,9 | 29,3° | 165 |
+| | **jiroskop (benzetim)** | **0,628 m** | **%3,9** | **2,8°** | 186 |
+| pioneer_slam2 (21,8 m, 1498° dönüş) | görüntü | 1,106 m | %5,1 | 82,3° | 320 |
+| | **jiroskop (benzetim)** | **0,720 m** | **%3,3** | **4,7°** | 335 |
+
+- Tahmini yol uzunluğu gerçeğin 1,36–1,67 katı (adım gürültüsü toplanınca şişiyor; jiroskopla artıyor). Sıradaki zayıf
+  nokta öteleme: menzil/eşik ayarı ve DOF'lu kart sürümünde aynı karşılaştırma (gerçek kamera + kart IMU'su ile).
+- Kartta duman testi (pioneer_360_cfr30.mp4 + gerçek kart IMU'su, kart masada): 20 sn, 555 poz, çökme yok; yaw 0,5° (video dönse de
+  dönüş jiroskoptan). Konum anlamsız (kamera ve IMU aynı gövdede değil).
+
+## TUM kodu uygulamadan ayrıldı — kartta yeniden ölçüm (8 Ara 2026)
+
+`araclar/app_tum.py` (TumEgim + K_TUM → `kroki.app.main`), pioneer_360.mp4, TIDL + DOF, 80 sn: 1224 kare, atlanan 1,
+reddedilen 165, akış 1,4 ms; **ATE 0,388 m (%2,4)**, yaw hatası en büyük 26,7°. Önceki ölçüm (aynı hesap yolu) 0,501 m →
+çalıştırmalar arası değişkenlik (zamanlamaya göre işlenen kareler değişiyor); README'de temkinli değer 0,50 m kaldı.
+
+## Zemin modeli hata analizi — NYU test (8 Ara 2026)
+
+`araclar/hata_analizi.py` (136 kare, eğitimde olmayan sahneler; model 7 Ara ince ayarı): mIoU %88,93 (engel %97,4, zemin %80,5).
+Sahte zemin (engel → "zemin", tehlikeli) 212 797 px ≈ kaçan zemin (zemin → "engel", güvenli) 202 615 px.
+
+| Sahte zemin, sınıf | Hataların payı | O sınıfın kaçta kaçı |
+|---|---|---|
+| table | %15,5 | %7,2 |
+| otherprop | %15,1 | %3,4 |
+| counter | %15,0 | %9,9 |
+| wall | %14,5 | %0,7 |
+| chair | %13,2 | %3,8 |
+| night stand | %2,2 | %9,9 |
+
+| Kaçan zemin | Oran | Zeminin payı |
+|---|---|---|
+| karanlık (gri < 60) | **%21,4** | %26,5 |
+| normal | %6,0 | %67,3 |
+| parlak (≥ 180) | %14,4 | %6,2 |
+
+Satır bandı (üstten alta, 4 bant): kaçan zemin %0 / **%32,5** / %16,8 / %8,7 → uzak zemin ve mobilya diplerinde.
+
+Gözlem (en çok hatalı 8 kare): (1) üstten görülen büyük yatay yüzeyler (yemek masası, sehpa, tezgâh) zemin sanılıyor — NYU kamerası
+~1,5 m'de; bizim düzenekte (~0,5 m) masa üstleri çoğunlukla görünmez, bu hatanın payı bizim kullanımda küçük olmalı.
+(2) Desenli halı, koyu zemin (yatak arası), yansımalı parlak fayans kaçırılıyor. (3) Bir kısım etiket belirsizliği: banyo paspası /
+sehpa çevresi (NYU etiketi engel, görüntüde zemin). Sonuç: NYU testi bizim kullanımı tam temsil etmiyor; asıl ölçü kendi
+mekânlarımızdan ~0,5 m yükseklikte çekilen test seti.

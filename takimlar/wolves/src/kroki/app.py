@@ -4,18 +4,15 @@
   - görüntü: LatestFrame (yalnızca en son kare; birikme yok)
   - ana döngü: model + tutum + IPM + odometri + kroki güncelleme + pano
   - planlayıcı: kroki anlık görüntüsü üzerinde A* (C çekirdeği ctypes ile GIL'i bırakır), ~planla_sn'de bir
-Tutum kaynağı (--imu):
-  tum:<dizin>          TUM accelerometer.txt, video medya zamanına hizalı (CsvImu; 1 Ara kararı)
-  sabit:<eğim>,<yuv>   sabit eğim/yuvarlanma (derece) — tekerlekli düzenek, eğim bir kez ölçülür
-  (kartın canlı IMU'su — ICM-20948 — USB kamera düzeneği gelince eklenecek)
+Eğim kaynağı (--imu):
+  kart[:port]          kartın IMU'su (imu/imu-udp → UDP 127.0.0.1:5005); eğim + (--jiro 1) odometri dönüşü
+  sabit:<eğim>,<yuv>   sabit eğim/yuvarlanma (derece), IMU'suz deneme
+Kamera iç parametreleri: config/kroki.yaml → kamera.
+(Geliştirmede kayıtlı TUM verisiyle çalıştırma: araclar/app_tum.py; canlı sistemin parçası değil.)
 Görüntüleme: --yayin PORT (MJPEG, PC tarayıcısı http://192.168.7.2:PORT/), --kayit DOSYA, yoksa yalnızca terminal.
 
-Kartta (root + source /opt/t3-edgeai-env, takım klasöründe):
-  PYTHONPATH=src timeout -s INT 300 python3 -m kroki.app --source file:/home/gemstone/videolar/pioneer_360.mp4 \\
-      --imu tum:/home/gemstone/videolar/tum_pioneer_360 --yayin 8080 --sure 280
-PC'de (CPU):
-  PYTHONPATH=src ~/Projects/egitim-venv/bin/python -m kroki.app --cpu --source file:$HOME/Projects/videolar/pioneer_360.mp4 \\
-      --imu tum:$HOME/Projects/videolar/rgbd_dataset_freiburg2_pioneer_360 --yayin 8080
+Kartta (root + source /opt/t3-edgeai-env, takım klasöründe; önce: imu/imu-udp --udp 127.0.0.1 &):
+  PYTHONPATH=src python3 -m kroki.app --source v4l2:/dev/videoN --imu kart --kayit pano.mp4
 """
 import argparse
 import math
@@ -28,7 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from kroki.attitude import Tutum, yukle_R_cam_imu
+from kroki.attitude import Tutum, yukle_R_cam_kart_imu
 from kroki.geometry import KusBakisi, K_olcekle
 from kroki.kayit import Kayit
 from kroki.occupancy import Kroki
@@ -39,8 +36,64 @@ from kroki.tools.canli import Yayin, oturum
 from kroki.viz import kroki_ciz, pano
 
 KOK = Path(__file__).resolve().parents[2]
-K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])  # TUM ROS varsayılanı, 640x480
 _dur = False
+
+
+def kamera_yukle(config_yolu):
+    """config → kamera: (K 3x3, (genişlik, yükseklik), ölçüldü mü)."""
+    import yaml
+    c = yaml.safe_load(Path(config_yolu).read_text())["kamera"]
+    return np.array(c["K"], dtype=np.float64), tuple(c["boyut"]), bool(c.get("olculdu", False))
+
+
+class KartEgim:
+    """Kartın IMU'su: eğim (aşağı vektörü) ve jiroskoplu dönüş, kare çekildiği andaki IMU örneğinden."""
+    ad = "kart"
+
+    def __init__(self, port=5005, jiro=True):
+        from kroki.sources.imu import KartImu
+        R, olculdu = yukle_R_cam_kart_imu(KOK / "config" / "kroki.yaml")
+        if not olculdu:
+            print("UYARI: kart IMU'su–kamera dönüşü ölçülmemiş (config/kroki.yaml → kart_imu); "
+                  "araclar/kart_imu_kalib.py ile ölçün. Eğim yanlış olabilir.", flush=True)
+        self.imu = KartImu(port)
+        self.imu.bekle()
+        self.R, self.jiro = R, jiro
+        self.sifirla()
+
+    def sifirla(self):
+        self.tutum, self.son_baslik, self._n = Tutum(self.R), None, 0
+
+    def oku(self, ts, pos):
+        self._n += 1
+        if self.imu.yas() > 0.5 and self._n % 30 == 0:
+            print(f"UYARI: kart IMU'su {self.imu.yas():.1f} sn'dir veri göndermiyor (imu-udp durdu mu?)", flush=True)
+        g = self.tutum.ayarla_asagi(self.imu.asagi(ts))
+        dyaw = None
+        if self.jiro:
+            b = self.imu.baslik(self.R, ts)
+            dyaw = 0.0 if self.son_baslik is None else math.remainder(b - self.son_baslik, 2 * math.pi)
+            self.son_baslik = b
+        return g, ts, self.tutum.egim, dyaw
+
+    def kapat(self):
+        self.imu.kapat()
+
+
+class SabitEgim:
+    ad = "sabit"
+
+    def __init__(self, egim, yuv):
+        self.g = g_sabit(egim, yuv)
+
+    def sifirla(self):
+        pass
+
+    def oku(self, ts, pos):
+        return self.g, ts, None, None
+
+    def kapat(self):
+        pass
 
 
 def _sinyal(_s, _f):
@@ -183,7 +236,8 @@ class PanoIsi(threading.Thread):
             self.yayin.kapat()
 
 
-def main():
+def main(argv=None, egim_kaynagi=None, kamera=None):
+    """egim_kaynagi / kamera: geliştirme sarmalayıcıları için (araclar/app_tum.py); verilmezse --imu ve config."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, help="file:… | v4l2:/dev/videoN | url:…")
     ap.add_argument("--backend", default="auto", choices=("auto", "gst", "cv"))
@@ -191,9 +245,8 @@ def main():
     ap.add_argument("--onnx", default=str(KOK / "model" / "kroki_seg.onnx"))
     ap.add_argument("--artifacts", default=str(KOK / "model" / "artifacts"))
     ap.add_argument("--cpu", action="store_true", help="TIDL yerine yalnızca CPU (PC'de)")
-    ap.add_argument("--imu", required=True, help="tum:<dizin> | sabit:<eğim>,<yuvarlanma>")
+    ap.add_argument("--imu", required=egim_kaynagi is None, help="kart[:port] | sabit:<eğim>,<yuvarlanma>")
     ap.add_argument("--h", type=float, default=0.60, help="kamera yüksekliği (m)")
-    ap.add_argument("--kaynak-boyut", default="640x480", help="kameranın özgün çözünürlüğü (K ölçeklemesi için)")
     ap.add_argument("--hedef", choices=("baslangic", "kesif"), default="baslangic")
     ap.add_argument("--bilinmeyen", choices=("pahali", "yasak"), default="pahali")
     ap.add_argument("--planla-sn", type=float, default=0.3)
@@ -203,12 +256,14 @@ def main():
     ap.add_argument("--kroki-aralik", type=int, default=3,
                     help="izdüşüm + grid + plan girdisi her N karede bir (odometri her karede)")
     ap.add_argument("--pano-hz", type=float, default=8.0, help="görüntüleme/kayıt en çok kaç kez/sn çizilir")
+    ap.add_argument("--jiro", type=int, choices=(0, 1), default=1,
+                    help="--imu kart ile: odometri dönüşünü jiroskoptan (AHRS) al (1) ya da görüntüden kestir (0)")
     ap.add_argument("--akis", choices=("dof", "lk"), default="dof",
                     help="odometri akışı: dof = DMPAC-DOF donanımı (kartta gst kaynağıyla), lk = OpenCV (CPU)")
     ap.add_argument("--poz-kayit", default="", help="CSV: medya zamanı, x, y, yaw (ATE değerlendirmesi için)")
     ap.add_argument("--cv-is", type=int, default=-1,
                     help="OpenCV iç iş parçacığı sayısı (-1: OpenCV varsayılanı; A53'te diğer işlerle çakışabilir)")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     signal.signal(signal.SIGINT, _sinyal)
     if a.cv_is >= 0:
@@ -218,20 +273,24 @@ def main():
     giris = sess.get_inputs()[0].name
     H, W = sess.get_inputs()[0].shape[2:]
     etiket = "TIDL" if sess.get_providers()[0].startswith("TIDL") else "CPU"
-    kw, kh = map(int, a.kaynak_boyut.split("x"))
-    kb = KusBakisi(K_olcekle(K_TUM, (kw, kh), (W, H)), a.h)
-
-    tur, _, arg = a.imu.partition(":")
-    imu = tutum = g_sbt = None
-    if tur == "tum":
-        from kroki.sources.imu import CsvImu
-        imu = CsvImu(Path(arg).expanduser())
-        tutum = Tutum(yukle_R_cam_imu(KOK / "config" / "kroki.yaml"))
-    elif tur == "sabit":
-        e, r = map(float, arg.split(","))
-        g_sbt = g_sabit(e, r)
+    if kamera is None:
+        K, boyut, olculdu = kamera_yukle(KOK / "config" / "kroki.yaml")
+        if not olculdu:
+            print("UYARI: kamera iç parametreleri ölçülmemiş (config/kroki.yaml → kamera); mesafeler yaklaşık.", flush=True)
     else:
-        raise SystemExit(f"bilinmeyen --imu: {a.imu}")
+        K, boyut = kamera
+    kb = KusBakisi(K_olcekle(K, boyut, (W, H)), a.h)
+
+    egk = egim_kaynagi
+    if egk is None:
+        tur, _, arg = a.imu.partition(":")
+        if tur == "kart":
+            egk = KartEgim(int(arg) if arg else 5005, jiro=bool(a.jiro))
+        elif tur == "sabit":
+            egk = SabitEgim(*map(float, arg.split(",")))
+        else:
+            raise SystemExit(f"bilinmeyen --imu: {a.imu}")
+    tur = egk.ad
 
     src = open_source(a.source, size=(W, H), backend=a.backend, loop=a.loop, dof=a.akis == "dof")
     dof_var = bool(getattr(src, "dof", False))
@@ -252,7 +311,7 @@ def main():
     gor = PanoIsi(Yayin(a.yayin) if a.yayin else None, a.kayit, a.pano_hz) if (a.yayin or a.kayit) else None
     if gor:
         gor.start()
-    iz, son_pos, t_imu, sayac, k = [], None, None, 0, 0
+    iz, son_pos, sayac, k = [], None, 0, 0
     dof_eksik = 0
     poz_dosya = open(a.poz_kayit, "w") if a.poz_kayit else None
     if poz_dosya:
@@ -277,21 +336,12 @@ def main():
                 son_pos_odo = None
                 odo, kr = yeni_harita()
                 plan.kr = kr
-                iz, t_imu, k = [], None, 0
-                if tutum is not None:
-                    tutum = Tutum(tutum.R)
+                iz, k = [], 0
+                egk.sifirla()
             son_pos = pos
             t2 = time.perf_counter()
-            if imu is not None:
-                s = imu.for_media_time(pos if pos is not None else 0.0)
-                bas_t = t_imu + 0.005 if t_imu is not None else s.t - 3.0
-                tts = np.arange(bas_t, s.t + 1e-9, 0.005)
-                for tt, acc in zip(tts, imu.accel_at(tts)):
-                    tutum.guncelle(acc, tt)
-                t_imu, g, t_odo, egim = s.t, tutum.g, s.t, tutum.egim
-                odo.sure["imu"].append((time.perf_counter() - t2) * 1000)
-            else:
-                g, t_odo, egim = g_sbt, ts, None
+            g, t_odo, egim, dyaw = egk.oku(ts, pos)
+            odo.sure["imu"].append((time.perf_counter() - t2) * 1000)
             if dof_var:
                 akislar = []
                 if son_pos_odo is not None and pos is not None:
@@ -299,9 +349,9 @@ def main():
                     if not tam:
                         dof_eksik += 1
                         akislar = []                 # eksik aralık: ölçüm yok, sabit hız (odometry)
-                poz = odo.guncelle(None, m, g, t_odo, akislar=akislar)
+                poz = odo.guncelle(None, m, g, t_odo, akislar=akislar, dyaw=dyaw)
             else:
-                poz = odo.guncelle(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), m, g, t_odo)
+                poz = odo.guncelle(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), m, g, t_odo, dyaw=dyaw)
             son_pos_odo = pos
             iz.append(poz)
             if poz_dosya and pos is not None:
@@ -343,6 +393,7 @@ def main():
         if gor:
             gor.kapat()
         lf.stop()
+        egk.kapat()
         if poz_dosya:
             poz_dosya.close()
         print(f"bitti: {son_n} kare, atlanan {model.atlanan}, köşe araması {odo.tespit}, "

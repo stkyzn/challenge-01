@@ -21,9 +21,8 @@ KOK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KOK / "src"))
 from kroki.attitude import Tutum, yukle_R_cam_imu  # noqa: E402
 from kroki.geometry import KusBakisi  # noqa: E402
-from kroki.sources.imu import CsvImu  # noqa: E402
+from tum import CsvImu, K_TUM  # noqa: E402
 
-K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])  # ROS varsayılanı (640x480)
 
 
 def liste(p):

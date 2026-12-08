@@ -22,9 +22,8 @@ sys.path.insert(0, str(KOK / "src"))
 from kroki.attitude import Tutum, yukle_R_cam_imu  # noqa: E402
 from kroki.geometry import KusBakisi, K_olcekle  # noqa: E402
 from kroki.odometry import ZeminOdometri, katı_2b  # noqa: E402
-from kroki.sources.imu import CsvImu  # noqa: E402
+from tum import CsvImu, K_TUM  # noqa: E402
 
-K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])
 
 
 def quat_R(q):
@@ -44,6 +43,11 @@ def main():
     ap.add_argument("--cizim", default="")
     ap.add_argument("--poz-csv", default="",
                     help="model çalıştırmadan, kroki.app --poz-kayit CSV'sini değerlendir (ör. kartta DOF'lu odometri)")
+    ap.add_argument("--jiro", type=float, default=None, metavar="KAYMA",
+                    help="BENZETİM: dönüşü jiroskoptan al; jiroskop = mocap yaw farkı + KAYMA °/sn sabit kayma + gürültü "
+                         "(TUM'da jiroskop yok; kart IMU'sunda durgun kayma ~0,05 °/sn ölçüldü)")
+    ap.add_argument("--jiro-gurultu", type=float, default=0.02, help="adım başına yaw gürültüsü std (°)")
+    ap.add_argument("--jiro-isaret", type=float, default=1.0)
     a = ap.parse_args()
     d = Path(a.tum).expanduser()
     if a.poz_csv:
@@ -69,6 +73,12 @@ def main():
     rows = rows[::a.adim][: a.sinir or None]
     tahmin, damga = [], []
     t_son = None
+    if a.jiro is not None:
+        gt = np.loadtxt(d / "groundtruth.txt", comments="#")
+        gyaw_gt = np.unwrap([math.atan2(*(quat_R(q[[4, 5, 6, 7]])[:, 2][[1, 0]])) for q in gt])
+        ts_all = np.array([float(r[0]) for r in rows])
+        jiro_yaw = a.jiro_isaret * np.interp(ts_all, gt[:, 0], gyaw_gt) + math.radians(a.jiro) * (ts_all - ts_all[0])
+        jiro_yaw += np.cumsum(np.random.default_rng(0).normal(0, math.radians(a.jiro_gurultu), len(ts_all)))
     for k, (ts, yol) in enumerate(rows):
         ts = float(ts)
         for tt in (np.arange(t_son + 0.005, ts + 1e-9, 0.005) if t_son else np.arange(ts - 3, ts + 1e-9, 0.005)):
@@ -76,7 +86,8 @@ def main():
         t_son = ts
         bgr = cv2.resize(cv2.imread(str(d / yol)), (W, H), interpolation=cv2.INTER_AREA)
         m = sess.run(None, {gi: np.ascontiguousarray(bgr[:, :, ::-1].transpose(2, 0, 1)[None])})[0].reshape(H, W)
-        p = odo.guncelle(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), m, tutum.g, ts)
+        dyaw = None if a.jiro is None or k == 0 else float(jiro_yaw[k] - jiro_yaw[k - 1])
+        p = odo.guncelle(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), m, tutum.g, ts, dyaw=dyaw)
         tahmin.append(p)
         damga.append(ts)
     degerlendir(d, np.array(damga), np.array(tahmin), len(rows), odo.reddedilen, a.cizim)

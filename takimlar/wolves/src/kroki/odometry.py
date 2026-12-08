@@ -12,6 +12,9 @@ Zincir:
      son geçerli hız (sabit hız modeli) kullanılır.
   6. Poz birikir: T_t = T_{t-1} · ΔT.
 Hareketli engeller maskede "engel" olduğu için akışa girmez.
+
+Jiroskoplu kip (guncelle(..., dyaw=...), kart IMU'su): dönüş dθ jiroskoptan (AHRS) gelir, görüntüden yalnızca
+öteleme kestirilir (tek noktalı RANSAC, oteleme_2b). Görsel adım reddedilse bile dönüş jiroskoptan alınır.
 """
 import math
 import time
@@ -57,6 +60,23 @@ def katı_2b(a, b, esik=0.03, tekrar=200, rng=None):
     return th, t, en_iyi
 
 
+def oteleme_2b(a, b, th, esik=0.02, tekrar=100, rng=None):
+    """Dönüşü (th) bilinen b → a ötelemesi: a ≈ R(th) b + t. Tek noktalı RANSAC + iç noktaların ortalaması.
+    Dönüş: (th, t, iç maske) ya da None."""
+    rng = rng or np.random.default_rng(0)
+    n = len(a)
+    if n < 3:
+        return None
+    c, s = math.cos(th), math.sin(th)
+    aday = a - b @ np.array([[c, s], [-s, c]])                       # her nokta için t = a - R b
+    secim = aday[rng.integers(0, n, min(tekrar, n))]
+    ic = ((aday[None] - secim[:, None]) ** 2).sum(2) < esik * esik  # (K, N)
+    en_iyi = ic[int(np.argmax(ic.sum(1)))]
+    if en_iyi.sum() < 3:
+        return None
+    return th, aday[en_iyi].mean(0), en_iyi
+
+
 class ZeminOdometri:
     def __init__(self, kusbakisi, en_cok_nokta=300, asindir=7, menzil=4.0, vmax=1.2, wmax=120.0, min_ic=12,
                  izle=True, yenile_oran=0.8, tespit_aralik=0, dof_adim=10, dof_guven=8):
@@ -83,13 +103,17 @@ class ZeminOdometri:
         self.dof_adim, self.dof_guven = dof_adim, dof_guven
         self._tohum = None
         self._rng = np.random.default_rng(0)
+        self._dyaw = None
 
     LK = dict(winSize=(21, 21), maxLevel=3, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
 
-    def guncelle(self, gri, maske, g, t, akislar=None):
+    def guncelle(self, gri, maske, g, t, akislar=None, dyaw=None):
         """gri: (H, W) uint8, maske: 1 zemin, g: aşağı vektörü, t: zaman (sn). Dönüş: poz (x, y, yaw).
         akislar: verilirse (kartta) önceki işlenen kareden bu kareye kadar sıradaki DMPAC-DOF kareleri listesi;
-        o zaman köşe arama + LK yerine zemin ızgarası DOF ile ilerletilir (gri kullanılmaz)."""
+        o zaman köşe arama + LK yerine zemin ızgarası DOF ile ilerletilir (gri kullanılmaz).
+        dyaw: verilirse önceki çağrıdan bu yana jiroskopla ölçülen dönüş (radyan, yukarıdan bakınca saat yönü
+        tersine +); dönüş görüntüden kestirilmez."""
+        self._dyaw = dyaw
         if self.onceki is not None:
             dt = max(t - self.onceki[3], 1e-3)
             if akislar is None:
@@ -103,6 +127,8 @@ class ZeminOdometri:
             else:
                 self.reddedilen += 1
                 th, tr = self.hiz[2] * dt, self.hiz[:2] * dt
+                if dyaw is not None:
+                    th = dyaw
             x, y, yaw = self.poz
             c, s = math.cos(yaw), math.sin(yaw)
             self.poz = np.array([x + c * tr[0] - s * tr[1], y + s * tr[0] + c * tr[1], yaw + th])
@@ -181,7 +207,7 @@ class ZeminOdometri:
             return None
         t3 = time.perf_counter()
         self.sure["zemine"].append((t3 - t2) * 1000)
-        r = katı_2b(a, b, esik=0.02)
+        r = katı_2b(a, b, esik=0.02) if self._dyaw is None else oteleme_2b(a, b, self._dyaw, esik=0.02, rng=self._rng)
         self.sure["ransac"].append((time.perf_counter() - t3) * 1000)
         if r is None:
             return None

@@ -68,6 +68,8 @@ TI kernelinde modül yoksa loopback'e gerek yok: `file` modu ile aynı işi yapa
 ## 3. IMU ve tutum (eğim / yuvarlanma / yön)
 
 > **Karar (1 Ara):** Eğim düzeltmesi kartın IMU'sundan değil, TUM dizisinin `accelerometer.txt` kaydından yapılacak. `CsvImu` bu kaydı okur ve zaman damgasıyla görüntü karelerine hizalar.
+>
+> **Güncelleme (8 Ara):** Bu karar yalnızca kamera düzeneği yokken geçerliydi. Canlı sistemde eğim ve dönüş kartın IMU'sundan (`imu/imu-udp` → `KartImu`). TUM kodu `araclar/tum.py`'ye taşındı.
 
 Kartta ICM-20948 (ivmeölçer, jiroskop, manyetometre) var. Okuma yolunu `t3gemstone/examples` içindeki imu örneğinden al. Önce `ls /sys/bus/iio/devices/` ile IIO sürücüsü olup olmadığına bak, yoksa örnekteki I2C yöntemini kullan.
 

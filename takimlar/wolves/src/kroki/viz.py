@@ -1,4 +1,4 @@
-"""Görselleştirme: kroki penceresi ve pano (app.py ve tools/kroki_demo.py ortak)."""
+"""Görselleştirme: kroki penceresi ve pano (app.py ve araclar/kroki_demo.py ortak)."""
 import math
 
 import cv2

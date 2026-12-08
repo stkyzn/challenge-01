@@ -36,3 +36,18 @@ zemin_duzeltme:
   aci_deg: 0.983
   kaynak: araclar/ipm_dogrula.py --duzeltme-yaz rgbd_dataset_freiburg2_pioneer_360 (60 kare, tau 1.0)
   tarih: '2026-12-07'
+kart_imu:
+  R_cam_imu:
+  - [1.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0]
+  - [0.0, 0.0, 1.0]
+  olculdu: false
+  aciklama: 'Yer tutucu: kamera karta takılınca araclar/kart_imu_kalib.py --yaz ile ölçülecek.'
+kamera:
+  K:
+  - [525.0, 0.0, 319.5]
+  - [0.0, 525.0, 239.5]
+  - [0.0, 0.0, 1.0]
+  boyut: [640, 480]
+  olculdu: false
+  aciklama: 'Yer tutucu (TUM Kinect değerleri): USB kamera takılınca satranç tahtası kalibrasyonuyla ölçülecek. K, boyut çözünürlüğü içindir.'

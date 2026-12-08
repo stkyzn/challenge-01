@@ -13,7 +13,7 @@ Sabitler (bir kez doldur):
 1. Repo kökünü bul: `ROOT=$(git rev-parse --show-toplevel)`
 2. Takım klasörünü gönder (eğitim verisi, .git ve derlenmiş `.so` hariç: kartta `araclar/c_derle.sh` ile üretilen aarch64 `.so` `--delete` ile silinmesin):
    ```bash
-   rsync -az --delete --exclude '.git' --exclude 'training/data/' --exclude '__pycache__/' --exclude 'src/kroki/c/*.so' \
+   rsync -az --delete --exclude '.git' --exclude 'training/data/' --exclude '__pycache__/' --exclude 'src/kroki/c/*.so' --exclude 'imu/imu-udp' --exclude 'imu/imu_mag_cal.conf' \
      "$ROOT/takimlar/wolves/" "$KART:$KART_REPO/takimlar/wolves/"
    ```
 3. Komutu çalıştır (çıktıyı kısalt):

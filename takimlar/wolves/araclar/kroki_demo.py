@@ -6,7 +6,7 @@ Hedef: --hedef baslangic (girişe güvenli dönüş; varsayılan) ya da kesif (�
 Poz: --poz odo (zemin odometrisi; varsayılan) ya da gt (TUM mocap; odometri yerine yedek, README'de belirtilmeli).
 
     cd takimlar/wolves
-    PYTHONPATH=src ~/Projects/egitim-venv/bin/python -m kroki.tools.kroki_demo \
+    PYTHONPATH=src ~/Projects/egitim-venv/bin/python araclar/kroki_demo.py \
         ~/Projects/videolar/rgbd_dataset_freiburg2_pioneer_slam --cikis ~/Projects/videolar/kroki_slam.mp4
 """
 import argparse
@@ -22,11 +22,10 @@ from kroki.geometry import KusBakisi, K_olcekle
 from kroki.occupancy import Kroki
 from kroki.odometry import ZeminOdometri
 from kroki.planner import Planlayici, yon_onerisi
-from kroki.sources.imu import CsvImu
+from tum import CsvImu, K_TUM
 from kroki.viz import kroki_ciz, pano
 
-KOK = Path(__file__).resolve().parents[3]
-K_TUM = np.array([[525.0, 0, 319.5], [0, 525.0, 239.5], [0, 0, 1]])
+KOK = Path(__file__).resolve().parents[1]
 
 
 def quat_R(q):
