@@ -135,7 +135,7 @@ Proje fikri, kapsamı ve tasarım kararları takıma aittir. Geliştirmede Claud
 
 - **Takım:** wolves
 - **Takım Kaptanı:** [GitHub kullanıcı adı]
-- **Üyeler:** [GitHub kullanıcı adları]
+- **Üyeler:** stkyzn, coghill
 - **Danışman:** [var / yok; lise takımları için zorunludur]
 - **Lisans:** Bu repodaki çalışmalar referans repodaki lisans koşullarına tabidir; [LICENSE](LICENSE) dosyasına bakın.
 - **Üçüncü taraf model, veri seti ve kütüphaneler:**
