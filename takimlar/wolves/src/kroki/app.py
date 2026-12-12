@@ -216,7 +216,7 @@ class PanoIsi(threading.Thread):
                 if self.kayit:
                     if self.yazici is None:
                         self.yazici = Kayit(self.kayit, 1.0 / self.aralik)
-                        print(f"kayıt: {self.kayit} ({self.yazici.tur})", flush=True)
+                        print(f"kayıt: {self.yazici.yol} ({self.yazici.tur})", flush=True)
                     self.yazici.yaz(p)
                 t_y = time.perf_counter()
                 self.ms.append((t_y - t) * 1000)
@@ -231,7 +231,9 @@ class PanoIsi(threading.Thread):
 
     def kapat(self):
         self.calis = False
-        self.join(timeout=2)
+        self.join(timeout=5 if self.kayit else 2)   # kayıtta Kayit.kapat (EOS bekleme ≤ 2 sn) bitsin
+        if self.is_alive():
+            print("UYARI: pano iş parçacığı kapanmadı; kayıt eksik olabilir", flush=True)
         if self.yayin:
             self.yayin.kapat()
 

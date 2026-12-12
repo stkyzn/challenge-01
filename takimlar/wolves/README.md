@@ -143,5 +143,6 @@ Proje fikri, kapsamı ve tasarım kararları takıma aittir. Geliştirmede Claud
   - TI edgeai-tidl-tools 11_00_06_00 (derleme) ve kartın Edge AI SDK'sı (onnxruntime-tidl, TIOVX GStreamer eklentileri) — Texas Instruments lisansları.
   - TUM RGB-D veri seti (Sturm vd., IROS 2012) — CC BY 4.0.
   - NYU Depth Dataset V2 (Silberman, Hoiem, Kohli, Fergus, *Indoor Segmentation and Support Inference from RGBD Images*, ECCV 2012). Orijinal sayfada lisans belirtilmemiş, yalnızca bu makaleye atıf isteniyor. Kullanılan kopya: Hugging Face `jagennath-hari/nyuv2` (yükleyenin beyanı: MIT).
+  - SUN RGB-D (Song, Lichtenberg, Xiao, *SUN RGB-D: A RGB-D Scene Understanding Benchmark Suite*, CVPR 2015; içerdiği B3DO — Janoch vd., ICCV-W 2011 — ve SUN3D — Xiao, Owens, Torralba, ICCV 2013 — kareleriyle). Sayfada lisans belirtilmemiş, bu makalelere atıf isteniyor. NYU kısmı kullanılmadı (yukarıdaki NYU kopyasıyla çakışmasın).
   - `imu/`: ICM-20948 sürücüsü ve AHRS, T3 Vakfı'nın `examples/imu` örneğinden (Apache 2.0) türetilip takımca UDP çıkışı eklendi; dosya başlıkları korunmuştur.
   - PyTorch, ONNX, ONNX Runtime, OpenCV, NumPy, GStreamer (eğitim ve çalışma ortamı).

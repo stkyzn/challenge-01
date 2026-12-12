@@ -57,7 +57,7 @@ def yukle(bolum_dir):
 
 
 def artir(im, m, rng):
-    """Veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4), döndürme ±8°, renk kazancı, parlaklık/kontrast, bulanıklık, gürültü."""
+    """Veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4), döndürme ±8°, renk kazancı, parlaklık/kontrast, loş ortam (gama), bulanıklık, gürültü."""
     H, W = m.shape
     if rng.random() < 0.5:
         im, m = im[:, ::-1], m[:, ::-1]
@@ -77,6 +77,10 @@ def artir(im, m, rng):
         im = im * rng.uniform(0.85, 1.15, 3).astype(np.float32)
     a, b = rng.uniform(0.75, 1.25), rng.uniform(-25, 25)
     im = np.clip(im * a + b, 0, 255)
+    if rng.random() < 0.25:  # loş ortam (hata analizi 8 Ara: karanlıkta kaçan zemin %21): gama ↑ + kararma
+        im = 255.0 * (im / 255.0) ** rng.uniform(1.3, 2.2) * rng.uniform(0.45, 0.8)
+        if rng.random() < 0.5:  # düşük ışıkta sensör gürültüsü belirginleşir
+            im = np.clip(im + rng.normal(0, rng.uniform(3, 8), im.shape).astype(np.float32), 0, 255)
     if rng.random() < 0.2:  # hareket/odak bulanıklığı
         im = cv2.GaussianBlur(im, (0, 0), rng.uniform(0.5, 1.5))
     if rng.random() < 0.2:  # sensör gürültüsü

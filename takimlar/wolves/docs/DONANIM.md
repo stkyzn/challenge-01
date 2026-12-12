@@ -16,7 +16,7 @@ Kural: Bir işi donanıma taşıdıysan, önce/sonra ölçümünü `docs/olcumle
 | **C7x+MMA #2** | 2. model ya da paralel çıkarım | TIDL çok çekirdek seçenekleri (belgeden doğrula) | 14–15 Ara | ⬜ |
 | **VPAC-LDC** | Lens bozulması düzeltme | `tiovxldc` | Kalibrasyondan sonra | ⬜ |
 | **DMPAC-DOF** | Optik akış → zemin odometrisi | `tiovxpyramid` + `tiovxdelay` + `tiovxdof` | 14–15 Ara | ✅ 8 Ara: odometri akışı 22 ms (LK) → 1,4 ms; ATE 0,95 → 0,50 m (olcumler.md) |
-| **VPU (kodlama)** | Pano kaydı H.264 | `tiovxdlcolorconvert` + `v4l2h264enc` (`src/kroki/kayit.py`) | Demo | ✅ 8 Ara: 1088×576, mp4 hatasız |
+| **VPU (kodlama)** | Pano kaydı H.264 | `tiovxdlcolorconvert` + `v4l2h264enc` + `mpegtsmux` (`src/kroki/kayit.py`) | Demo | ✅ 12 Ara: 1088×576 MPEG-TS (v4l2h264enc EOS iletmiyor → mp4 dizini yazılmıyordu) |
 | **Mosaic** | Kamera / maske / kroki panellerini birleştirme | `tiovxmosaic` | Arayüz aşamasında | ⬜ |
 | **4× A53** | Çekirdek sabitleme (bkz. bölüm 3) | `os.sched_setaffinity`, `SCHED_FIFO` | IMU ile | ⬜ |
 | **SPI + ICM-20948** | Kart IMU'su: eğim/yön (canlı) | `imu/imu-udp` (C, 100 Hz, Mahony AHRS) → UDP 127.0.0.1 → `KartImu` | Canlı düzenek | ✅ 8 Ara: kartta 100,0 Hz, paket yaşı ≤ 10 ms, durgun eğim gürültüsü en çok 0,14° (olcumler.md) |

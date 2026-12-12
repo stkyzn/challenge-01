@@ -323,3 +323,21 @@ Gözlem (en çok hatalı 8 kare): (1) üstten görülen büyük yatay yüzeyler 
 (2) Desenli halı, koyu zemin (yatak arası), yansımalı parlak fayans kaçırılıyor. (3) Bir kısım etiket belirsizliği: banyo paspası /
 sehpa çevresi (NYU etiketi engel, görüntüde zemin). Sonuç: NYU testi bizim kullanımı tam temsil etmiyor; asıl ölçü kendi
 mekânlarımızdan ~0,5 m yükseklikte çekilen test seti.
+
+## Pano kaydı: mp4 → MPEG-TS (12 Ara 2026, T3-GEM-O1)
+
+Belirti: `--kayit demo.mp4` dosyası açılmıyor ("moov atom not found"). Kartta ayrı denemeler (appsrc 1088×576, 20–40 kare, sonra EOS):
+
+| Hat | EOS hat sonuna ulaştı mı | Dosya |
+|---|---|---|
+| tiovxdlcolorconvert → v4l2h264enc → mp4mux | hayır (10 sn) | moov yok, açılmıyor |
+| videoconvert (CPU) → v4l2h264enc → mp4mux | hayır | moov yok |
+| tiovxdlcolorconvert → fakesink | **evet** | — |
+| tiovxdlcolorconvert → v4l2h264enc → fakesink | hayır | — |
+| … v4l2h264enc → mp4mux fragment-duration=1000 | hayır | 31/40 kare okunuyor |
+| … v4l2h264enc → **mpegtsmux** | hayır | **40/40 kare okunuyor** |
+
+Sonuç: EOS'u VPU kodlayıcısı iletmiyor (8 Ara'da mp4 çalışmıştı; neden değiştiği bilinmiyor, kart yeni açılmıştı).
+`Kayit` artık MPEG-TS yazıyor (.mp4 istenirse .ts'ye çevrilir; PC'de `ffmpeg -i x.ts -c copy x.mp4`). Demo (pioneer_360,
+`--hedef kesif`, TIDL + DOF): 1224 kare işlendi, atlanan 15, ~17 FPS (kaynak gerçek hızda ~17 Hz VFR), kayıtta 433 pano
+karesi (~6 kare/sn; pano çizimi ~100 ms). Canlı yayın `--yayin 8080` aynı koşulda PC'den alındı (4 sn'de 24 kare).
