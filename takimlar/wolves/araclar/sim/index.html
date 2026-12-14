@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>KROKİ 3D simülasyon — kart canlı</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font: 13px/1.35 system-ui, sans-serif; color: #eee; }
+  #sahne { display: block; width: 100vw; height: 100vh; }
+  .panel { position: absolute; background: rgba(15, 18, 24, 0.82); border: 1px solid #2c3440; border-radius: 6px; padding: 8px 10px; }
+  #istat { top: 10px; left: 10px; width: 300px; }
+  #istat h3 { margin: 6px 0 4px; font-size: 12px; color: #8fb8ff; letter-spacing: .04em; }
+  #istat table { width: 100%; border-collapse: collapse; }
+  #istat td { padding: 1px 0; }
+  #istat td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  #oneri { font-size: 15px; font-weight: 600; color: #7dffa8; margin: 4px 0; }
+  .kotu { color: #ff8080 !important; } .orta { color: #ffd27a !important; } .iyi { color: #7dffa8 !important; }
+  #sag { top: 10px; right: 10px; width: 420px; display: flex; flex-direction: column; gap: 8px; }
+  #sag .panel { position: static; }
+  #pano { width: 100%; display: block; background: #000; min-height: 80px; }
+  #kartgoz { width: 100%; display: block; }
+  #harita { width: 100%; display: block; cursor: crosshair; }
+  .baslik { font-size: 11px; color: #9aa4b2; margin-bottom: 4px; }
+  #nisan { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none; }
+  #nisan::before, #nisan::after { content: ""; position: absolute; background: #fff; opacity: .8; }
+  #nisan::before { left: 8px; top: 0; width: 2px; height: 18px; } #nisan::after { top: 8px; left: 0; height: 2px; width: 18px; }
+  #yardim { bottom: 10px; left: 10px; max-width: 720px; color: #cfd6e0; }
+  #yardim b { color: #fff; }
+  #mesaj { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); padding: 6px 14px; border-radius: 4px; display: none; }
+  #basla { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); cursor: pointer; }
+  #basla div { background: #1b2230; border: 1px solid #3a4658; padding: 18px 26px; border-radius: 8px; text-align: center; font-size: 15px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="sahne"></canvas>
+<div id="nisan"></div>
+<div id="istat" class="panel">
+  <div id="oneri">kart bekleniyor…</div>
+  <h3>KART (T3-GEM-O1)</h3>
+  <table id="kartTablo"></table>
+  <h3>SİMÜLASYON</h3>
+  <table id="simTablo"></table>
+</div>
+<div id="sag">
+  <div class="panel"><div class="baslik">Kartın panosu (zemin modeli · kuş bakışı · kroki + A*)</div><img id="pano" alt=""></div>
+  <div class="panel"><div class="baslik">Harita (gerçek) — tıkla: hedef · <span style="color:#3df">mavi</span> A* yolu · <span style="color:#fa3">turuncu</span> odometri</div><canvas id="harita" width="420" height="300"></canvas></div>
+  <div class="panel"><div class="baslik">Karta giden kamera görüntüsü (512×288)</div><canvas id="kartgoz" width="512" height="288"></canvas></div>
+</div>
+<div id="yardim" class="panel">
+  <b>W A S D</b> sür · <b>fare</b> bak (sağ-sol dön, yukarı-aşağı eğim) · <b>Shift</b> hızlı · <b>Sol tık</b> nişangâhtaki zemine hedef koy · <b>Sağ tık / C</b> hedefi sil ·
+  <b>O</b> otopilot (A* yolunu izle) · <b>K</b> keşif modu · <b>B</b> başlangıca dön · <b>P</b> poz: odometri ⇄ gerçek · <b>R</b> krokiyi sıfırla · <b>V</b> görünüm · <b>Esc</b> fareyi bırak
+</div>
+<div id="mesaj"></div>
+<div id="basla"><div><b>KROKİ 3D simülasyon</b><br><br>Tıkla ve başla (fare kilitlenir, Esc ile bırakılır)</div></div>
+<script type="module" src="sim.js"></script>
+</body>
+</html>

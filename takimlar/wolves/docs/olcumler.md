@@ -341,3 +341,42 @@ Sonuç: EOS'u VPU kodlayıcısı iletmiyor (8 Ara'da mp4 çalışmıştı; neden
 `Kayit` artık MPEG-TS yazıyor (.mp4 istenirse .ts'ye çevrilir; PC'de `ffmpeg -i x.ts -c copy x.mp4`). Demo (pioneer_360,
 `--hedef kesif`, TIDL + DOF): 1224 kare işlendi, atlanan 15, ~17 FPS (kaynak gerçek hızda ~17 Hz VFR), kayıtta 433 pano
 karesi (~6 kare/sn; pano çizimi ~100 ms). Canlı yayın `--yayin 8080` aynı koşulda PC'den alındı (4 sn'de 24 kare).
+
+## Zemin modeli ince ayarı: SUN RGB-D eklendi (14 Ara 2026, PC)
+6 tur (egitim + egitim_nyu + egitim_sun, 7 Ara modelinden başlangıç, loş ortam çoğaltması), CPU i5-13500, ~31 dk/tur.
+Doğrulama karelerinin tamamı, ONNX (CPU), zemin / mIoU %:
+
+| Set | Kare | Eski zemin | Yeni zemin | Eski mIoU | Yeni mIoU |
+|---|---|---|---|---|---|
+| dogrulama (salon, TUM) | 277 | 99,8 | 99,8 | 99,7 | 99,7 |
+| dogrulama_nyu | 136 | 80,5 | 84,0 | 88,9 | 90,9 |
+| dogrulama_sun | 587 | 77,2 | 83,7 | 85,4 | 89,6 |
+
+Hata analizi (NYU, `araclar/hata_analizi.py`): sahte zemin 212 797 → 150 035 piksel (−%29,5), kaçan zemin 202 615 → 180 884;
+masa piksellerinin zemin sanılan payı %7,2 → %3,0. TIDL derlemesi (11_00_06_00, kalibrasyon 50 kare egitim+nyu+sun × 10):
+124/124 düğüm C7x, CPU 0. PC öykünmesi 40'ar kare float → TIDL mIoU: salon 99,69 → 99,66; NYU 90,78 → 89,95; SUN 88,37 → 87,42.
+
+Kartta (T3-GEM-O1, TIDL + DOF, canlı yayın açık): pioneer_360 17,5–18,6 FPS, model 22–23,5 ms, atlanan 8 / 1224 kare;
+fr1_room (görülmemiş oda, `--h 1.4`) 28–31 FPS, model 24–27 ms, atlanan 19–23 / ~1240 kare.
+Odometri: reddedilen adımlarda sabit hız modeli artık en çok 0,5 sn sürüyor (`hiz_omru`); fr1_room'daki 15 m'lik sahte kayma
+kalktı (poz ~0,7 m içinde kaldı), pioneer_360 ATE değişmedi (PC, LK: 0,702 m önce ve sonra).
+
+## Bağımsız test fr1_floor ve ince ayar 2 (14 Ara 2026)
+fr1_floor: TUM fr1 ofisi (eğitimde yok), elde kamera ~0,61 m, derinlik + RANSAC otomatik etiket, insanlı kareler çıkarıldı,
+683 kare. CPU ONNX, tüm kareler (TEHLİKELİ = engel piksellerinin zemin sanılan payı; kaçan = zeminin engel sanılan payı):
+
+| Model | fr1_floor mIoU | fr1 tehlikeli / kaçan | NYU mIoU | NYU tehlikeli / kaçan | SUN mIoU | SUN tehlikeli / kaçan |
+|---|---|---|---|---|---|---|
+| SUN'lu (20261214-091511) | 74,4 | 2,99 / 8,69 | 90,9 | 0,97 / 9,43 | 89,6 | 2,10 / 11,45 |
+| + fr3 + yakın bakış (20261214-134826) | 84,0 | 5,22 / 3,91 | 90,0 | 1,27 / 9,22 | 89,2 | 2,37 / 11,67 |
+| aynı + engel payı 0,5 (**kartta**) | 82,4 | 3,04 / 4,92 | 89,8 | 0,93 / 11,90 | 88,6 | 1,85 / 14,34 |
+
+(SUN tehlikeli/kaçan oranları 3 karede bir örnekle.) Engel payı b: zemin ⇔ puan(zemin) − puan(engel) > b; b = 1,0'da
+fr1_floor tehlikeli %1,63 / kaçan %6,0, b = 2,0'da %0,41 / %8,6 (ileride daha temkinli ayar için). TIDL (kalibrasyon
+egitim+nyu+sun+fr3, 50 × 10): 124/124 C7x; PC öykünmesi float → TIDL: salon 99,63 → 99,61, NYU 89,63 → 89,57,
+SUN 86,60 → 87,75, fr1_floor (80 kare) 82,31 → 83,31. Kartta: pioneer_360 14,5–17,4 FPS, model 20,6–21,2 ms;
+fr1_floor 29–30 FPS, model 22,5–23,8 ms.
+
+## 3D simülasyon kartta (14 Ara 2026)
+Tarayıcı (headless, yazılım çizimi ~5 kare/sn) → PC sunucusu → SSH ters tüneli → kart `app_sim.py`: model TIDL 19,9–20,1 ms,
+odometri (LK) ~21 ms, kroki ~21 ms, A* ~25 ms, pano ~68 ms; ARM CPU %29, en yüksek sıcaklık 62,5 °C, bellek 408 MB; atlanan 0.

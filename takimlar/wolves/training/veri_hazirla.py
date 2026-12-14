@@ -26,8 +26,9 @@ def main():
     ap.add_argument("--videolar", default="~/Projects/videolar", help="TUM dizilerinin bulunduğu klasör")
     ap.add_argument("--cikis", default="~/Projects/veri/kroki_seg")
     ap.add_argument("--egitim", nargs="+", default=["pioneer_slam", "pioneer_slam2", "pioneer_slam3"])
-    ap.add_argument("--dogrulama", nargs="+", default=["pioneer_360"])
+    ap.add_argument("--dogrulama", nargs="*", default=["pioneer_360"])
     ap.add_argument("--her", type=int, default=3, help="her N. kare")
+    ap.add_argument("--onek", default="rgbd_dataset_freiburg2_", help="dizi klasörü öneki (fr3: rgbd_dataset_freiburg3_)")
     ap.add_argument("--haric", nargs="*", default=["1311877989.613197"],
                     help="dışlanacak RGB damgaları (gürültülü etiket vb.)")
     a = ap.parse_args()
@@ -40,7 +41,7 @@ def main():
         (out / bolum / "maskeler").mkdir(parents=True, exist_ok=True)
         satirlar, say = [], np.zeros(3, np.int64)  # zemin, engel, yok
         for kisa in diziler:
-            ad = f"rgbd_dataset_freiburg2_{kisa}"
+            ad = f"{a.onek}{kisa}"
             rgb = {}
             for l in (vid / ad / "rgb.txt").read_text().splitlines():
                 if l.strip() and not l.startswith("#"):

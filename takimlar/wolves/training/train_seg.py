@@ -57,16 +57,20 @@ def yukle(bolum_dir):
 
 
 def artir(im, m, rng):
-    """Veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4), döndürme ±8°, renk kazancı, parlaklık/kontrast, loş ortam (gama), bulanıklık, gürültü."""
+    """Veri çoğaltma: yatay çevirme, ölçekle-kırp (1.0–1.4; %20 alt yarıdan 1.6–2.6 "yere yakın bakış"), döndürme ±8°, renk kazancı, parlaklık/kontrast, loş ortam (gama), bulanıklık, gürültü."""
     H, W = m.shape
     if rng.random() < 0.5:
         im, m = im[:, ::-1], m[:, ::-1]
-    s = rng.uniform(1.0, 1.4)
+    # yere yakından bakış (14 Ara, fr1_floor testi: ufuk/mobilya görünmeyince zemin parçaları engel sanılıyordu):
+    # görüntünün alt kısmına güçlü yakınlaştırma → çerçeveyi büyük ölçüde zemin dolduruyor
+    yakin = rng.random() < 0.2
+    s = rng.uniform(1.6, 2.6) if yakin else rng.uniform(1.0, 1.4)
     if s > 1.01:
         h2, w2 = int(H * s), int(W * s)
         im = cv2.resize(np.ascontiguousarray(im), (w2, h2), interpolation=cv2.INTER_LINEAR)
         m = cv2.resize(np.ascontiguousarray(m), (w2, h2), interpolation=cv2.INTER_NEAREST)
-        y, x = rng.integers(0, h2 - H + 1), rng.integers(0, w2 - W + 1)
+        y = rng.integers((h2 - H) // 2, h2 - H + 1) if yakin else rng.integers(0, h2 - H + 1)
+        x = rng.integers(0, w2 - W + 1)
         im, m = im[y:y + H, x:x + W], m[y:y + H, x:x + W]
     if rng.random() < 0.5:  # elde tutulan kamera: hafif yuvarlanma (±8°), dışarıda kalan maske 255
         R = cv2.getRotationMatrix2D((W / 2, H / 2), rng.uniform(-8, 8), 1.0)

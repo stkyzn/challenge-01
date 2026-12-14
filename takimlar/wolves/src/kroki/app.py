@@ -18,6 +18,7 @@ import argparse
 import math
 import queue
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -101,6 +102,81 @@ def _sinyal(_s, _f):
     _dur = True
 
 
+class _GuvenliCikis:
+    """stdout/stderr sarmalayıcısı: izleyen bağlantı (ssh borusu) koparsa yazma hata vermez, program durma bayrağını
+    kaldırır ve düzgün kapanır. 14 Ara: terminal kapanınca print BrokenPipeError attı, kapanış TIOVX'i beklerken
+    kilitlendi (süreç SIGINT'e yanıt vermedi, remoteproc açık kaldı)."""
+
+    def __init__(self, akis):
+        self.akis, self.kopuk = akis, False
+
+    def write(self, s):
+        if not self.kopuk:
+            try:
+                return self.akis.write(s)
+            except (BrokenPipeError, OSError):
+                self._koptu()
+        return len(s)
+
+    def flush(self):
+        if not self.kopuk:
+            try:
+                self.akis.flush()
+            except (BrokenPipeError, OSError):
+                self._koptu()
+
+    def _koptu(self):
+        global _dur
+        self.kopuk, _dur = True, True
+
+    def __getattr__(self, ad):
+        return getattr(self.akis, ad)
+
+
+class SistemOlcer:
+    """Kartın genel durumu (saniyede bir): ARM CPU kullanımı %, en sıcak bölge °C, kullanılan bellek MB."""
+
+    def __init__(self):
+        self._onceki = self._cpu()
+
+    @staticmethod
+    def _cpu():
+        try:
+            v = [int(x) for x in open("/proc/stat").readline().split()[1:]]
+            return sum(v), v[3] + v[4]          # toplam, boşta (idle + iowait)
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def olc(self):
+        d = {}
+        simdi = self._cpu()
+        if simdi and self._onceki and simdi[0] > self._onceki[0]:
+            dt, db = simdi[0] - self._onceki[0], simdi[1] - self._onceki[1]
+            d["cpu_yuzde"] = round(100.0 * (1 - db / dt), 1)
+        self._onceki = simdi
+        sic = []
+        for z in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+            try:
+                sic.append(int(z.read_text()) / 1000.0)
+            except (OSError, ValueError):
+                pass
+        if sic:
+            d["sicaklik_c"] = round(max(sic), 1)
+        try:
+            m = dict(l.split(":", 1) for l in open("/proc/meminfo"))
+            d["bellek_mb"] = round((int(m["MemTotal"].split()[0]) - int(m["MemAvailable"].split()[0])) / 1024)
+        except (OSError, KeyError, ValueError):
+            pass
+        return d
+
+
+def _goreli(p0, p):
+    """p'nin p0 çerçevesindeki pozu (x, y, yaw)."""
+    c, s = math.cos(p0[2]), math.sin(p0[2])
+    dx, dy = p[0] - p0[0], p[1] - p0[1]
+    return np.array([c * dx + s * dy, -s * dx + c * dy, math.remainder(p[2] - p0[2], 2 * math.pi)])
+
+
 def g_sabit(egim, yuv):
     """attitude.Tutum.egim / yuvarlanma tanımlarının tersi → kamera çerçevesinde aşağı vektörü."""
     p, r = math.radians(egim), math.radians(yuv)
@@ -113,8 +189,9 @@ class PlanIsi(threading.Thread):
         self.pl, self.kr, self.mod, self.aralik = pl, kr, hedef_modu, aralik
         self.kilit = threading.Lock()
         self.girdi = None                     # (sinif, bas, yaw)
-        self.sonuc = {"yol": None, "hedef": None, "oneri": "", "yasak": None, "ms": 0.0}
+        self.sonuc = {"yol": None, "hedef": None, "oneri": "", "yasak": None, "ms": 0.0, "yol_xy": None}
         self.calis = True
+        self.hedef_xy = None                  # --hedef nokta: dışarıdan (simülasyon) verilen hedef, metre
 
     def ver(self, sinif, bas, yaw):
         with self.kilit:
@@ -129,17 +206,35 @@ class PlanIsi(threading.Thread):
                 continue
             sinif, bas, yaw = g
             t0 = time.perf_counter()
+            kr, hxy = self.kr, self.hedef_xy
             if self.mod == "baslangic":
-                r, c, _ = self.kr.dunyadan(np.zeros((1, 2)))
+                r, c, _ = kr.dunyadan(np.zeros((1, 2)))
                 hedef = (int(r[0]), int(c[0]))
+            elif self.mod == "nokta":
+                hedef = None
+                if hxy is not None:
+                    r, c, ok = kr.dunyadan(np.array([hxy]))
+                    hedef = (int(r[0]), int(c[0])) if ok[0] else None
             else:
                 hedef = self.pl.kesif_hedefi(sinif, bas, yaw)
-            yol = self.pl.planla(sinif, bas, hedef) if hedef is not None else None
+            vardi = hedef is not None and math.dist(bas, hedef) * kr.s < 0.3
+            yol = self.pl.planla(sinif, bas, hedef) if hedef is not None and not vardi else None
             _, yasak, _ = self.pl.maliyet(sinif)
-            oneri = yon_onerisi(yol, yaw, self.kr.s)[0] if yol else "yol bulunamadi"
+            if vardi:
+                oneri = "hedefe varildi"
+            elif yol:
+                oneri = yon_onerisi(yol, yaw, kr.s)[0]
+            elif self.mod == "nokta" and hxy is None:
+                oneri = "hedef bekleniyor"
+            else:
+                oneri = "yol bulunamadi"
+            yol_xy = None
+            if yol:
+                rc = np.array(yol)
+                yol_xy = np.round(kr.hucre_merkezi(rc[:, 0], rc[:, 1]), 3).tolist()
             with self.kilit:
                 self.sonuc = {"yol": yol, "hedef": hedef, "oneri": oneri, "yasak": yasak,
-                              "ms": (time.perf_counter() - t0) * 1000}
+                              "ms": (time.perf_counter() - t0) * 1000, "yol_xy": yol_xy}
             time.sleep(self.aralik)
 
     def al(self):
@@ -238,8 +333,10 @@ class PanoIsi(threading.Thread):
             self.yayin.kapat()
 
 
-def main(argv=None, egim_kaynagi=None, kamera=None):
-    """egim_kaynagi / kamera: geliştirme sarmalayıcıları için (araclar/app_tum.py); verilmezse --imu ve config."""
+def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
+    """egim_kaynagi / kamera / kaynak: geliştirme sarmalayıcıları için (araclar/app_tum.py, araclar/app_sim.py);
+    verilmezse --imu, config ve --source. Eğim kaynağında gercek_poz(ts, pos) varsa (simülasyon) odometri hatası
+    ölçülür; --poz gercek ile kroki odometri yerine bu pozla kurulur (A*'ı odometriden bağımsız denemek için)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, help="file:… | v4l2:/dev/videoN | url:…")
     ap.add_argument("--backend", default="auto", choices=("auto", "gst", "cv"))
@@ -249,7 +346,10 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
     ap.add_argument("--cpu", action="store_true", help="TIDL yerine yalnızca CPU (PC'de)")
     ap.add_argument("--imu", required=egim_kaynagi is None, help="kart[:port] | sabit:<eğim>,<yuvarlanma>")
     ap.add_argument("--h", type=float, default=0.60, help="kamera yüksekliği (m)")
-    ap.add_argument("--hedef", choices=("baslangic", "kesif"), default="baslangic")
+    ap.add_argument("--hedef", choices=("baslangic", "kesif", "nokta"), default="baslangic",
+                    help="nokta: hedef --yayin API'siyle verilir (/hedef?x=..&y=.., metre)")
+    ap.add_argument("--poz", choices=("odo", "gercek"), default="odo",
+                    help="gercek: yalnızca gercek_poz sağlayan eğim kaynağıyla (simülasyon)")
     ap.add_argument("--bilinmeyen", choices=("pahali", "yasak"), default="pahali")
     ap.add_argument("--planla-sn", type=float, default=0.3)
     ap.add_argument("--yayin", type=int, default=0)
@@ -271,6 +371,8 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
     if a.cv_is >= 0:
         cv2.setNumThreads(a.cv_is)
     signal.signal(signal.SIGTERM, _sinyal)
+    signal.signal(signal.SIGHUP, _sinyal)    # terminal/ssh kapandı: varsayılan (anında ölüm) yerine düzgün kapanış
+    sys.stdout, sys.stderr = _GuvenliCikis(sys.stdout), _GuvenliCikis(sys.stderr)
     sess = oturum(a.onnx, a.artifacts, a.cpu)
     giris = sess.get_inputs()[0].name
     H, W = sess.get_inputs()[0].shape[2:]
@@ -294,7 +396,10 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
             raise SystemExit(f"bilinmeyen --imu: {a.imu}")
     tur = egk.ad
 
-    src = open_source(a.source, size=(W, H), backend=a.backend, loop=a.loop, dof=a.akis == "dof")
+    if a.poz == "gercek" and not hasattr(egk, "gercek_poz"):
+        raise SystemExit("--poz gercek yalnızca gerçek poz veren kaynakla (araclar/app_sim.py)")
+    src = kaynak if kaynak is not None else open_source(a.source, size=(W, H), backend=a.backend, loop=a.loop,
+                                                        dof=a.akis == "dof")
     dof_var = bool(getattr(src, "dof", False))
     lf = LatestFrame(src)
     print(f"model {etiket} {W}x{H} | kaynak {a.source} ({src.backend}) | akış {'DOF' if dof_var else 'LK'}"
@@ -310,7 +415,42 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
     plan.start()
     model = ModelIsi(lf, sess, giris, H, W)
     model.start()
-    gor = PanoIsi(Yayin(a.yayin) if a.yayin else None, a.kayit, a.pano_hz) if (a.yayin or a.kayit) else None
+    durum = {"mod": a.hedef, "model_turu": etiket, "poz_turu": a.poz}
+    istek = {}
+
+    def api_hedef(q):
+        if "temizle" in q:
+            plan.hedef_xy = None
+        else:
+            plan.hedef_xy = (float(q["x"]), float(q["y"]))
+            plan.mod = "nokta"
+        durum.update(hedef=plan.hedef_xy, mod=plan.mod)
+        return {"tamam": True, "hedef": plan.hedef_xy}
+
+    def api_mod(q):
+        if q.get("hedef") not in ("baslangic", "kesif", "nokta"):
+            raise ValueError("hedef: baslangic | kesif | nokta")
+        plan.mod = durum["mod"] = q["hedef"]
+        return {"tamam": True, "mod": plan.mod}
+
+    def api_sifirla(q):
+        istek["sifirla"] = True
+        return {"tamam": True}
+
+    def api_poz(q):
+        if q.get("tur") not in ("odo", "gercek") or (q["tur"] == "gercek" and not hasattr(egk, "gercek_poz")):
+            raise ValueError("tur: odo | gercek (gercek yalnızca simülasyonda)")
+        if q["tur"] != ayar["poz"]:
+            ayar["poz"] = q["tur"]
+            istek["sifirla"] = True              # kroki çerçevesi değişiyor: baştan kur
+        return {"tamam": True, "poz": ayar["poz"]}
+
+    ayar = {"poz": a.poz}
+    api = {"/durum": lambda q: dict(durum), "/hedef": api_hedef, "/mod": api_mod, "/sifirla": api_sifirla, "/poz": api_poz,
+           "_dur": lambda: _dur}
+    gor = PanoIsi(Yayin(a.yayin, api) if a.yayin else None, a.kayit, a.pano_hz) if (a.yayin or a.kayit) else None
+    olcer = SistemOlcer()
+    gercek0 = None
     if gor:
         gor.start()
     iz, son_pos, sayac, k = [], None, 0, 0
@@ -334,12 +474,14 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
             except queue.Empty:
                 continue
             son_n = n
-            if pos is not None and son_pos is not None and pos < son_pos - 0.5:   # video başa sardı
+            geri = pos is not None and son_pos is not None and pos < son_pos - 0.5   # video başa sardı
+            if geri or istek.pop("sifirla", False):
                 son_pos_odo = None
                 odo, kr = yeni_harita()
-                plan.kr = kr
+                plan.kr, plan.hedef_xy = kr, None
                 iz, k = [], 0
                 egk.sifirla()
+                gercek0 = None
             son_pos = pos
             t2 = time.perf_counter()
             g, t_odo, egim, dyaw = egk.oku(ts, pos)
@@ -355,6 +497,17 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
             else:
                 poz = odo.guncelle(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), m, g, t_odo, dyaw=dyaw)
             son_pos_odo = pos
+            poz_odo, odo_hata = poz, None
+            if hasattr(egk, "gercek_poz"):
+                gp = egk.gercek_poz(ts, pos)
+                if gp is not None:
+                    gp = np.asarray(gp, np.float64)
+                    gercek0 = gp if gercek0 is None else gercek0
+                    rel = _goreli(gercek0, gp)
+                    odo_hata = (float(np.hypot(*(poz_odo[:2] - rel[:2]))),
+                                math.degrees(abs(math.remainder(poz_odo[2] - rel[2], 2 * math.pi))))
+                    if ayar["poz"] == "gercek":
+                        poz = gp
             iz.append(poz)
             if poz_dosya and pos is not None:
                 poz_dosya.write(f"{pos:.6f},{poz[0]:.5f},{poz[1]:.5f},{poz[2]:.6f}\n")
@@ -370,6 +523,12 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
             sure["model"].append(ms_model)
             sure["odo"].append((t3 - t2) * 1000)
             ps = plan.al()
+            durum.update(sira=pos, poz=[round(float(v), 4) for v in poz], poz_odo=[round(float(v), 4) for v in poz_odo],
+                         oneri=ps["oneri"], yol=ps["yol_xy"], hedef=plan.hedef_xy, mod=plan.mod, a_yildiz_ms=round(ps["ms"], 1),
+                         zemin_orani=round(float((m == 1).mean()), 3), poz_turu=ayar["poz"],
+                         baslangic=None if gercek0 is None else [round(float(v), 4) for v in gercek0])
+            if odo_hata is not None:
+                durum.update(odo_hata_m=round(odo_hata[0], 3), odo_hata_derece=round(odo_hata[1], 1))
             if gor and gor.zamani_mi(t_pano):
                 t_pano = time.monotonic()
                 yasak = ps["yasak"] if ps["yasak"] is not None and ps["yasak"].shape == sinif.shape \
@@ -383,8 +542,13 @@ def main(argv=None, egim_kaynagi=None, kamera=None):
             if now - t0 >= 1.0:
                 fps = sayac / (now - t0)
                 ort = {kk: (np.mean(v) if v else 0.0) for kk, v in sure.items()}
+                durum.update(fps=round(fps, 1), model_ms=round(float(ort["model"]), 1), odo_ms=round(float(ort["odo"]), 1),
+                             kroki_ms=round(float(ort["kroki"]), 1), atlanan=model.atlanan, kare=son_n,
+                             reddedilen=odo.reddedilen, **olcer.olc())
+                pano_ms = gor.ortalama() if gor else 0.0
+                durum["pano_ms"] = round(pano_ms, 1)
                 print(f"t={now - t_bas:5.1f}s {fps:5.1f} FPS | model {ort['model']:5.1f} | odo {ort['odo']:5.1f}"
-                      f" | kroki {ort['kroki']:5.1f} | pano {gor.ortalama() if gor else 0.0:5.1f}"
+                      f" | kroki {ort['kroki']:5.1f} | pano {pano_ms:5.1f}"
                       f" | A* {ps['ms']:5.1f} ms | atlanan {model.atlanan}"
                       f" | poz ({poz[0]:+.2f}, {poz[1]:+.2f}, {math.degrees(poz[2]):+.0f}°) | {ps['oneri']}", flush=True)
                 sayac, t0 = 0, now

@@ -7,6 +7,10 @@
   çıktı ONNX'in girdisi ham RGB piksel (uint8, NCHW, 0–255); ArgMax son katman olduğu için çıktı da uint8.
   Kartta ek ön-işlem gerekmez.
 - PyTorch ile ONNX (onnxruntime CPU) çıktısı karşılaştırılır.
+- --engel-payi b: zemin kararı için "zemin − engel puanı > b" şartı. Son 1x1 evrişime yalnızca engel kanalına +b
+  sabit terim (bias) eklenir; ardından gelen bilineer büyütme sabiti korur → argmax'ta tam olarak eşik b.
+  Grafik yapısı değişmez (Conv'a bias girdisi), TIDL'de ek katman yok. 14 Ara: fr1_floor'da b = 0,5 ile
+  tehlikeli hata (engel→zemin) eski modelle aynı, kaçan zemin yarıya indi (docs/olcumler.md).
 
 Ortam: ~/Projects/egitim-venv
     ~/Projects/egitim-venv/bin/python training/export_onnx.py ~/Projects/veri/egitim/<kosu>/en_iyi.pth
@@ -34,6 +38,7 @@ def main():
     ap.add_argument("--ti", default="~/Projects/edgeai-tensorlab-r11.0")
     ap.add_argument("--tidl-tools", default="~/Projects/edgeai-tidl-tools", help="osrt-model-tools için")
     ap.add_argument("--veri", default="~/Projects/veri/kroki_seg")
+    ap.add_argument("--engel-payi", type=float, default=0.0, help="zemin kararı için puan farkı eşiği (0 = argmax)")
     a = ap.parse_args()
     warnings.filterwarnings("ignore")
 
@@ -45,6 +50,15 @@ def main():
     ck = torch.load(Path(a.ckpt).expanduser(), map_location="cpu", weights_only=False)
     model.load_state_dict(ck["model"])
     model.eval()
+    if a.engel_payi:
+        son = model.decoders[0].pred[1][0]
+        assert isinstance(son, torch.nn.Conv2d) and son.out_channels == 2 and son.bias is None, son
+        yeni = torch.nn.Conv2d(son.in_channels, 2, son.kernel_size, son.stride, son.padding, bias=True)
+        with torch.no_grad():
+            yeni.weight.copy_(son.weight)
+            yeni.bias.copy_(torch.tensor([a.engel_payi, 0.0]))    # kanal 0 engel, 1 zemin
+        model.decoders[0].pred[1][0] = yeni
+        print(f"engel payı: {a.engel_payi} (son evrişime engel kanalı sabiti)")
     print(f"yüklendi: {a.ckpt} (tur {ck.get('tur', -1) + 1}, mIoU {ck.get('miou', float('nan')) * 100:.1f}%)")
 
     class Sar(torch.nn.Module):  # TI modeli girdiyi liste olarak alır, tek tensör çıktısı ver

@@ -79,7 +79,7 @@ def oteleme_2b(a, b, th, esik=0.02, tekrar=100, rng=None):
 
 class ZeminOdometri:
     def __init__(self, kusbakisi, en_cok_nokta=300, asindir=7, menzil=4.0, vmax=1.2, wmax=120.0, min_ic=12,
-                 izle=True, yenile_oran=0.8, tespit_aralik=0, dof_adim=10, dof_guven=8):
+                 izle=True, yenile_oran=0.8, tespit_aralik=0, dof_adim=10, dof_guven=8, hiz_omru=0.5):
         self.kb = kusbakisi
         self.n = en_cok_nokta
         # izle: önceki adımda izlenen noktalar bir sonraki adımın başlangıcı olur; sayıları son aramada bulunanın
@@ -95,6 +95,9 @@ class ZeminOdometri:
         self.vmax, self.wmax, self.min_ic = vmax, math.radians(wmax), min_ic
         self.poz = np.array([0.0, 0.0, 0.0])  # x, y, yaw (ilk kare çerçevesinde)
         self.hiz = np.zeros(3)                # son geçerli (vx, vy, w), robot çerçevesinde
+        # sabit hız modeli en çok hiz_omru sn sürer; geçerli ölçüm daha uzun gelmezse hız sıfırlanır
+        # (14 Ara: zeminin az göründüğü odada tek kabul edilen adımın hızı 40 sn boyunca birikip 15 m kaydırıyordu)
+        self.hiz_omru, self._son_gecerli_t = hiz_omru, None
         self.onceki = None
         self.reddedilen = 0
         self.son = {}
@@ -124,8 +127,11 @@ class ZeminOdometri:
                 th, tr = olc
                 self.hiz = np.array([tr[0] / dt, tr[1] / dt, th / dt])
                 self.son["gecerli"] = True
+                self._son_gecerli_t = t
             else:
                 self.reddedilen += 1
+                if self._son_gecerli_t is None or t - self._son_gecerli_t > self.hiz_omru:
+                    self.hiz[:] = 0.0
                 th, tr = self.hiz[2] * dt, self.hiz[:2] * dt
                 if dyaw is not None:
                     th = dyaw

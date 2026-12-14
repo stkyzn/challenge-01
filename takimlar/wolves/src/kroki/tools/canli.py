@@ -14,10 +14,12 @@ Görüntüleme (kartta ekran yok):
       --loop --yayin 8080 --sure 100
 """
 import argparse
+import json
 import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, urlsplit
 from pathlib import Path
 
 import cv2
@@ -50,10 +52,14 @@ def oturum(onnx_yol, artifacts, cpu):
 
 
 class Yayin:
-    """En son JPEG'i multipart/x-mixed-replace (MJPEG) olarak sunar."""
+    """En son JPEG'i multipart/x-mixed-replace (MJPEG) olarak sunar.
+    api: {"/yol": fonksiyon(sorgu sözlüğü) -> sözlük}; bu yollar JSON döner (CORS açık: simülasyon sayfası
+    başka adresten okur). Yayın döngüsü durma bayrağını api["_dur"]() ile de sorar (kroki.app'in kendi bayrağı)."""
 
-    def __init__(self, port):
+    def __init__(self, port, api=None):
         self.jpg, self.kosul = None, threading.Condition()
+        self.api = dict(api or {})
+        dur_mu = self.api.pop("_dur", lambda: False)
         yayin = self
 
         class H(BaseHTTPRequestHandler):
@@ -61,7 +67,22 @@ class Yayin:
                 pass
 
             def do_GET(self):
-                if self.path != "/":
+                yol = urlsplit(self.path)
+                if yol.path in yayin.api:
+                    try:
+                        govde = json.dumps(yayin.api[yol.path](dict(parse_qsl(yol.query)))).encode()
+                        kod = 200
+                    except Exception as e:          # API hatası yayını düşürmesin
+                        govde, kod = json.dumps({"hata": str(e)}).encode(), 400
+                    self.send_response(kod)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Content-Length", str(len(govde)))
+                    self.end_headers()
+                    self.wfile.write(govde)
+                    return
+                if yol.path != "/":
                     self.send_error(404)
                     return
                 self.send_response(200)
@@ -69,7 +90,7 @@ class Yayin:
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
                 try:
-                    while not _dur:
+                    while not _dur and not dur_mu():
                         with yayin.kosul:
                             yayin.kosul.wait(1.0)
                             j = yayin.jpg
