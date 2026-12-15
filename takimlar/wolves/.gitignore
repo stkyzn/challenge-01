@@ -8,3 +8,6 @@ model/derleme_gunlugu.txt
 src/kroki/c/*.so
 imu/imu-udp
 imu/imu_mag_cal.conf
+araclar/c7x_geometri/geo.onnx
+araclar/c7x_geometri/B.npy
+araclar/c7x_geometri/art*/
