@@ -380,3 +380,36 @@ fr1_floor 29–30 FPS, model 22,5–23,8 ms.
 ## 3D simülasyon kartta (14 Ara 2026)
 Tarayıcı (headless, yazılım çizimi ~5 kare/sn) → PC sunucusu → SSH ters tüneli → kart `app_sim.py`: model TIDL 19,9–20,1 ms,
 odometri (LK) ~21 ms, kroki ~21 ms, A* ~25 ms, pano ~68 ms; ARM CPU %29, en yüksek sıcaklık 62,5 °C, bellek 408 MB; atlanan 0.
+
+## Simülasyon ölçüm seti ve ince ayar 3: simülasyon verisi (15 Ara 2026)
+**Ölçüm seti `sim_ev`** (yalnız ölçüm, eğitime girmez): simülasyon evinin değiştirilmemiş görünümü, `sim.js ?veri=400&tohum=1`,
+çarpışmasız rastgele pozlar, eğim 5–30°, h 0,5 m. Etiket kusursuz: zemin meshleri beyaz, geri kalan siyah çizilir (kenar
+yumuşatma pikselleri 255). 400 kare, ortalama zemin payı 0,55. Tüm modeller (CPU ONNX):
+
+| Model | sim_ev mIoU | tehlikeli % | kaçan % |
+|---|---|---|---|
+| eski_20261207 | 49,3 | 1,58 | 58,07 |
+| model_20261214a (SUN'lu) | 61,2 | 2,08 | 41,36 |
+| 20261214-134826 + engel payı 0,5 (kartta) | 66,5 | 3,65 | 33,27 |
+
+En kötü kareler: kamera duvara yakın, alttaki zemin şeridi %100 engel → krokide temkinli sahte duvar (sim kilitlenmesinin kökü).
+
+**Eğitim verisi `egitim_sim`:** aynı ev, rastgele görünüm (domain randomization): 20 karede bir zemin dokusu (parke/fayans/halı) ve
+tonu, diğer malzemelerin tonları, ışık ×0,35–1,55, 4–11 rastgele kutu/silindir (%30'u zemin dokulu); eğim 0–35°, h 0,35–0,7 m.
+`?veri=1600&tohum=2&rastgele=1`, 1600 kare (309 sn), `araclar/sim/sunucu.py --veri-dizin`.
+
+**İnce ayar 3:** başlangıç 20261214-134826, 3 tur × ~44 dk, egitim + nyu + sun + fr3 + sim (10351 kare; sim %15) →
+`20261215-121315`. Doğrulama ortalaması 92,7 → 93,1. Engel payı taraması (CPU, SUN/salon 3 karede bir):
+
+| Set | şu anki (payı 0,5) mIoU / tehlikeli / kaçan | yeni (payı 0,5) mIoU / tehlikeli / kaçan |
+|---|---|---|
+| fr1_floor (bağımsız) | 82,4 / 3,04 / 4,92 | **84,4 / 3,01 / 4,15** |
+| NYU test | 89,8 / 0,93 / 11,90 | 90,3 / **0,69** / 12,57 |
+| SUN test | 87,3 / 1,85 / 14,34 | 87,0 / **1,70** / 15,35 |
+| salon | 99,7 / 0,19 / 0,12 | 99,7 / 0,18 / 0,09 |
+| sim_ev | 66,5 / 3,65 / 33,27 | 97,9 / 1,10 / 0,96 |
+
+Karar: tehlikeli hata hiçbir gerçek sette artmadı, fr1_floor +2,0; SUN mIoU −0,3 (kaçan zemin +1 puan, güvenli yönde) → yeni
+model alındı, engel payı 0,5 korundu (0,25'te fr1_floor tehlikeli %3,95 > 3,04). **Dikkat:** sim_ev'deki büyük sıçrama bağımsız
+değil: eğitim simülasyonu aynı evin geometrisinden (görünüm değişik) üretildi; gerçek genelleme ölçüsü fr1_floor/NYU/SUN.
+Önceki model: `~/Projects/veri/egitim/model_20261215a_onceki/`.

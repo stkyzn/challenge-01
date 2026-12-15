@@ -539,6 +539,7 @@ function boyutla() {
 }
 function dongu(simdi) {
   requestAnimationFrame(dongu);
+  if (veriModu) return;
   const dt = Math.min(0.05, (simdi - onceki) / 1000); onceki = simdi;
   boyutla();
   // sürüş
@@ -565,6 +566,90 @@ function dongu(simdi) {
   cizici.render(sahne, gorunum ? ustKam : anaKam);
   if (simdi - panelT > 100) { panelT = simdi; panelGuncelle(simdi); haritaCiz(); }
 }
+// ---------- etiketli ölçüm verisi (?veri=N&tohum=S; sunucu --veri-dizin) ----------
+// Robot kamerası evde rastgele (çarpışmasız) konum, yön ve eğime (5–30°) konur; her konumda RGB ve maske
+// (zemin yüzeyleri beyaz, geri kalan her şey siyah: kusursuz etiket) kaydedilir. YALNIZ ÖLÇÜM İÇİN, eğitime girmez.
+// &rastgele=1 (EĞİTİM verisi için, ölçüm setinden ayrı tohumla): her 20 karede zemin dokusu/tonu, duvar ve eşya
+// renkleri, ışık rastgele; odaya rastgele kutu/silindirler (bazıları zemin desenli) eklenir; kamera yüksekliği 0,35–0,7 m.
+const ekstra = new THREE.Group(); sahne.add(ekstra);
+let ekstraAyak = [];
+function gorunumuKaristir(r) {
+  const renk = (hMin, hMax, sMax, lMin, lMax) => new THREE.Color().setHSL(hMin + r() * (hMax - hMin), r() * sMax, lMin + r() * (lMax - lMin));
+  const parkeler = [mat.parke.map, parkeDoku(10 + r() * 40, 25 + r() * 50), parkeDoku(20 + r() * 25, 35 + r() * 40), fayansDoku, haliDoku];
+  const gorulen = new Set();
+  sahne.traverse(o => {
+    if (!o.isMesh || !(o.layers.mask & 1) || o.parent === ekstra) return;
+    const m = o.material;
+    if (o.userData.zemin) {
+      if (!o.userData.harita0) { o.userData.harita0 = m.map; o.userData.tekrar0 = m.map.repeat.clone(); }
+      const t = r() < 0.4 ? o.userData.harita0 : parkeler[Math.floor(r() * parkeler.length)].clone();
+      t.repeat.copy(o.userData.tekrar0); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true;
+      m.map = t; m.color = renk(0, 1, 0.35, 0.45, 1.0); m.needsUpdate = true;
+    } else if (!gorulen.has(m)) {
+      gorulen.add(m);
+      if (!m.userData.renk0) m.userData.renk0 = m.color.clone();
+      m.color = m.userData.renk0.clone().multiply(renk(0, 1, 0.5, 0.4, 1.0));
+    }
+  });
+  sahne.traverse(o => { if (o.isLight) { if (o.userData.guc0 == null) o.userData.guc0 = o.intensity; o.intensity = o.userData.guc0 * (0.35 + r() * 1.2); } });
+  ekstra.clear(); ekstraAyak = [];
+  const malzemeler = () => {
+    const k = r();
+    if (k < 0.3) { const t = parkeler[Math.floor(r() * parkeler.length)].clone(); t.needsUpdate = true;
+      return new THREE.MeshStandardMaterial({ map: t, color: renk(0, 1, 0.3, 0.6, 1), roughness: 0.6 }); }   // zemin desenli engel
+    if (k < 0.5) return new THREE.MeshStandardMaterial({ map: [ahsapDoku, kartonDoku, mat.kanepe.map][Math.floor(r() * 3)], color: renk(0, 1, 0.4, 0.5, 1) });
+    return new THREE.MeshStandardMaterial({ color: renk(0, 1, 0.8, 0.1, 0.9), roughness: 0.3 + r() * 0.7, metalness: r() < 0.2 ? 0.6 : 0 });
+  };
+  for (let i = 0, n = 4 + Math.floor(r() * 8); i < n; i++) {
+    const x = ODA.x0 + 0.4 + r() * (ODA.x1 - ODA.x0 - 0.8), z = ODA.z0 + 0.4 + r() * (ODA.z1 - ODA.z0 - 0.8);
+    let m, yar;
+    if (r() < 0.6) { const gx = 0.08 + r() * 0.9, gy = 0.04 + r() * 1.2, gz = 0.08 + r() * 0.9;
+      m = new THREE.Mesh(new THREE.BoxGeometry(gx, gy, gz), malzemeler()); m.position.set(x, gy / 2, z); m.rotation.y = r() * Math.PI; yar = Math.hypot(gx, gz) / 2;
+    } else { const rr = 0.015 + r() * 0.35, h = 0.08 + r() * 1.5;
+      m = new THREE.Mesh(new THREE.CylinderGeometry(rr, rr, h, 20), malzemeler()); m.position.set(x, h / 2, z); yar = rr; }
+    m.castShadow = m.receiveShadow = true; ekstra.add(m); ekstraAyak.push([x, z, yar]);
+  }
+}
+async function veriUret(n, tohum, rastgele) {
+  const r = mulberry32(tohum);
+  const beyaz = new THREE.MeshBasicMaterial({ color: 0xffffff }), siyah = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const blob = (tur) => new Promise(res => kartGoz.toBlob(res, tur));
+  const ciz = () => {
+    cizici.setScissorTest(true); cizici.setViewport(0, 0, W, H); cizici.setScissor(0, 0, W, H);
+    cizici.render(sahne, robotKam);
+    kg.drawImage(tuval, 0, tuval.height - H, W, H, 0, 0, W, H);
+    cizici.setScissorTest(false);
+  };
+  boyutla();
+  await new Promise(res => setTimeout(res, 2000));
+  let k = 0, deneme = 0, sonKaristirma = -1;
+  while (k < n && deneme < n * 50) {
+    deneme++;
+    if (rastgele && k % 20 === 0 && (k === 0 || sonKaristirma !== k)) { gorunumuKaristir(r); sonKaristirma = k; }
+    const x = ODA.x0 + 0.3 + r() * (ODA.x1 - ODA.x0 - 0.6), z = ODA.z0 + 0.3 + r() * (ODA.z1 - ODA.z0 - 0.6);
+    if (carpiyorMu(x, z) || ekstraAyak.some(([ex, ez, ey]) => Math.hypot(ex - x, ez - z) < ey + 0.25)) continue;
+    const psi = r() * 2 * Math.PI, egim = rastgele ? r() * 35 : 5 + r() * 25;
+    robotKam.position.set(x, rastgele ? 0.35 + r() * 0.35 : KAMERA_H, z); robotKam.rotation.set(-THREE.MathUtils.degToRad(egim), psi, 0);
+    robotKam.updateMatrixWorld();
+    ciz();
+    const rgb = await blob('image/png');
+    const eski = new Map();
+    sahne.traverse(o => { if (o.isMesh) { eski.set(o, o.material); o.material = o.userData.zemin ? beyaz : siyah; } });
+    const arka = sahne.background; sahne.background = new THREE.Color(0x000000);
+    ciz();
+    eski.forEach((m, o) => { o.material = m; }); sahne.background = arka;
+    const maske = await blob('image/png');
+    const ad = `sim_t${tohum}_${String(k).padStart(4, '0')}`;
+    await fetch('/veri', { method: 'POST', body: rgb, headers: { 'X-Ad': ad + '_rgb.png' } });
+    await fetch('/veri', { method: 'POST', body: maske, headers: { 'X-Ad': ad + '_maske.png' } });
+    k++;
+    if (k % 25 === 0) mesaj(`veri: ${k}/${n}`);
+  }
+  await fetch('/veri', { method: 'POST', body: `${k}`, headers: { 'X-Ad': 'BITTI.txt' } });
+}
+const veriModu = +(new URLSearchParams(location.search).get('veri') || 0) > 0;
+if (veriModu) { const q = new URLSearchParams(location.search); veriUret(+q.get('veri'), +(q.get('tohum') || 1), q.get('rastgele') === '1'); }
+
 // ---------- otomatik deneme (adres seçenekleri) ----------
 // ?hedef=x,y  (G çerçevesi, m; ';' ile birden çok hedef, varınca sıradakine geçer)  &oto=1 otopilot  &ust=1 üstten görünüm
 const secenek = new URLSearchParams(location.search);

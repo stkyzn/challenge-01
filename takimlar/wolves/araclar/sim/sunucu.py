@@ -3,12 +3,14 @@
   - GET  /            simülasyon sayfası (index.html, sim.js)
   - POST /kare        tarayıcı: robot kamerasının JPEG'i; başlıklar X-Poz "x,y,yaw" (m, rad), X-Zaman (sn), X-Egim (°)
   - GET  /kare?son=N  kart (araclar/app_sim.py): N'den yeni kare gelene dek en çok 1 sn bekler; yoksa 204
-  - GET  /ayar        sayfa: kartın yayın adresi, kart kare çekiyor mu
+  - GET  /ayar        sayfa: kartın yayın adresi, kart kare çekiyor mu, robotun gerçek pozu
+  - POST /veri        sayfa (?veri=N): etiketli ölçüm karesi; X-Ad dosya adı → --veri-dizin altına yazılır
 Başlatıcı: araclar/sim_baslat.sh (sunucu + kartta app_sim.py). Tek başına:
   python3 araclar/sim/sunucu.py --port 8090 --kart http://192.168.7.2:8080
 """
 import argparse
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +29,7 @@ class Durum:
         self.cekilen = 0
 
 
-def isleyici(d, kart):
+def isleyici(d, kart, veri_dizin=None):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -46,9 +48,16 @@ def isleyici(d, kart):
                 self.wfile.write(govde)
 
         def do_POST(self):
-            if urlsplit(self.path).path != "/kare":
-                return self._gonder(404)
+            yol = urlsplit(self.path).path
             govde = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if yol == "/veri" and veri_dizin is not None:
+                ad = self.headers.get("X-Ad", "")
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", ad):
+                    return self._gonder(400)
+                (veri_dizin / ad).write_bytes(govde)
+                return self._gonder(200, b"{}")
+            if yol != "/kare":
+                return self._gonder(404)
             with d.kosul:
                 d.sira += 1
                 d.kare = govde
@@ -88,8 +97,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--kart", default="http://192.168.7.2:8080", help="kartın yayın + API adresi")
+    ap.add_argument("--veri-dizin", default="", help="sayfanın ?veri=N ile ürettiği etiketli kareler buraya")
     a = ap.parse_args()
-    srv = ThreadingHTTPServer(("0.0.0.0", a.port), isleyici(Durum(), a.kart))
+    vd = None
+    if a.veri_dizin:
+        vd = Path(a.veri_dizin).expanduser()
+        vd.mkdir(parents=True, exist_ok=True)
+    srv = ThreadingHTTPServer(("0.0.0.0", a.port), isleyici(Durum(), a.kart, vd))
     srv.daemon_threads = True
     print(f"simülasyon sayfası: http://localhost:{a.port}/  (kart: {a.kart})", flush=True)
     try:
