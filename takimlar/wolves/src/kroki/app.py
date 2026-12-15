@@ -219,6 +219,8 @@ class PlanIsi(threading.Thread):
                 hedef = self.pl.kesif_hedefi(sinif, bas, yaw)
             vardi = hedef is not None and math.dist(bas, hedef) * kr.s < 0.3
             yol = self.pl.planla(sinif, bas, hedef) if hedef is not None and not vardi else None
+            if yol and (len(yol) - 1) * kr.s < 0.3:   # hedef engelliydi, en yakın serbest noktaya varıldı
+                yol, vardi = None, True
             _, yasak, _ = self.pl.maliyet(sinif)
             if vardi:
                 oneri = "hedefe varildi"
@@ -227,7 +229,7 @@ class PlanIsi(threading.Thread):
             elif self.mod == "nokta" and hxy is None:
                 oneri = "hedef bekleniyor"
             else:
-                oneri = "yol bulunamadi"
+                oneri = "yol bulunamadi: etrafa bakmak icin yerinde don"
             yol_xy = None
             if yol:
                 rc = np.array(yol)

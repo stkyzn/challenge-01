@@ -6,6 +6,8 @@
   Bilinmeyen hücre: bilinmeyen="pahali" → c(n) · bilinmeyen_kat; "yasak" → girilmez.
   Sezgisel: Öklid uzaklığı (hücre) — c(n) ≥ 1 olduğu için kabul edilebilir (optimal yol).
 Planlama, bilinen bölgenin sınır kutusu + pay ile kırpılmış alt gridde yapılır (hız).
+Hedef hücresi yasaksa (engelin üstünde ya da r_robot'tan yakın; ör. yanlış "engel" kararı, odometri kayması)
+hedef_esnek_m içindeki en yakın serbest hücreye planlanır; o da yoksa yol yok.
 A* çekirdeği C'de (src/kroki/c/astar.c, araclar/c_derle.sh); .so yoksa aynı algoritmanın Python sürümü kullanılır.
 """
 import ctypes
@@ -34,11 +36,12 @@ KOMSU = [(-1, -1, math.sqrt(2)), (-1, 0, 1.0), (-1, 1, math.sqrt(2)), (0, -1, 1.
 
 class Planlayici:
     def __init__(self, hucre=0.05, r_robot=0.25, lam=10.0, sigma=0.3, bilinmeyen="pahali", bilinmeyen_kat=4.0,
-                 pay_m=1.0, c_kullan=True):
+                 pay_m=1.0, c_kullan=True, hedef_esnek_m=0.6):
         self.s, self.r, self.lam, self.sigma = hucre, r_robot, lam, sigma
         self.c = c_kullan and _LIB is not None
         self.bilinmeyen, self.bk = bilinmeyen, bilinmeyen_kat
         self.pay = int(round(pay_m / hucre))
+        self.esnek = int(round(hedef_esnek_m / hucre))
 
     def maliyet(self, sinif):
         """sinif: -1 bilinmiyor, 0 boş, 1 dolu → (maliyet haritası float32, yasak bool, d metre)."""
@@ -65,9 +68,22 @@ class Planlayici:
         rr = int(math.ceil(self.r / self.s))
         yasak[max(b[0] - rr, 0):b[0] + rr + 1, max(b[1] - rr, 0):b[1] + rr + 1] = False
         if yasak[h]:
-            return None
+            h = self._serbest_komsu(yasak, h)
+            if h is None:
+                return None
         yol = self._astar_c(cost, yasak, b, h) if self.c else self._astar(cost, yasak, b, h)
         return None if yol is None else [(r + r0, c + c0) for r, c in yol]
+
+    def _serbest_komsu(self, yasak, h):
+        """h çevresinde (self.esnek hücre yarıçapı) en yakın yasak olmayan hücre ya da None."""
+        R = self.esnek
+        r0, c0 = max(h[0] - R, 0), max(h[1] - R, 0)
+        rr, cc = np.nonzero(~yasak[r0:h[0] + R + 1, c0:h[1] + R + 1])
+        if not len(rr):
+            return None
+        d = (rr + r0 - h[0]) ** 2 + (cc + c0 - h[1]) ** 2
+        k = int(np.argmin(d))
+        return (int(rr[k] + r0), int(cc[k] + c0)) if d[k] <= R * R else None
 
     @staticmethod
     def _astar_c(cost, yasak, b, h):

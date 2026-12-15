@@ -73,7 +73,8 @@ def isleyici(d, kart):
             if y.path == "/ayar":
                 return self._gonder(200, json.dumps({
                     "kart": kart, "kart_cekiyor": time.monotonic() - d.son_cekim < 2.0,
-                    "gonderilen": d.sira, "cekilen": d.cekilen}).encode())
+                    "gonderilen": d.sira, "cekilen": d.cekilen,
+                    "robot_poz": d.basliklar.get("X-Poz")}).encode())
             ad = "index.html" if y.path in ("/", "") else y.path.lstrip("/")
             dosya = (KLASOR / ad).resolve()
             if dosya.parent != KLASOR or not dosya.is_file() or dosya.suffix not in TURLER:

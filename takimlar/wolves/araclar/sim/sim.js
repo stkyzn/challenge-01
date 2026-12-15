@@ -332,7 +332,7 @@ function hedefKoy(g) {
   hedefIsaret.position.set(g[0], 0, -g[1]); hedefIsaret.visible = true;
   hedefGonder(); mesaj(`hedef: (${g[0].toFixed(2)}, ${g[1].toFixed(2)}) m`);
 }
-function hedefSil() { hedefG = null; hedefIsaret.visible = false; otopilot = false; kartIste('/hedef?temizle=1'); }
+function hedefSil() { hedefG = null; hedefIsaret.visible = false; otopilot = false; kurtarma = null; kartIste('/hedef?temizle=1'); }
 function hedefGonder() {
   const k = hedefG && Gdenkarta(hedefG);
   if (k) kartIste(`/hedef?x=${k[0].toFixed(3)}&y=${k[1].toFixed(3)}`);
@@ -352,7 +352,7 @@ setInterval(ayarYokla, 1000); ayarYokla();
 let durumZaman = 0;
 async function durumYokla() {
   const d = await kartIste('/durum');
-  if (d && !d.hata) { durum = d; durumZaman = performance.now(); senkron(); yolCiz(); }
+  if (d && !d.hata) { durum = d; durumZaman = performance.now(); senkron(); yolCiz(); yolSurus = surusYolu(); }
   setTimeout(durumYokla, 150);
 }
 durumYokla();
@@ -380,18 +380,54 @@ function yolCiz() {
   if (o) { odoIsaret.position.set(o[0], 0.15, -o[1]); odoIsaret.rotation.set(-Math.PI / 2, o[2] - Math.PI / 2, 0); }
 }
 
-// ---------- otopilot: A* yolunu izle (saf takip) ----------
+// ---------- otopilot: A* yolunu izle (saf takip) + kurtarma ----------
+// Robot, gerçek bir robot gibi KENDİ inandığı poza (kartın durum.poz'u) göre sürer: yol, kartın çerçevesinden
+// "inanılan poz → gerçek poz" dönüşümüyle sahneye taşınır (odometri kayarsa robot da kayan yola göre gider).
+// Yol yoksa yerinde dönerek etrafa bakar (yeni görüntü → yanlış engel silinir); sıkışırsa geri çekilip döner.
+let kurtarma = null, yolsuzT = 0, takiliT = 0, yolSurus = null;
+function surusYolu() {                     // durum.yol (kart çerçevesi) → G, inanılan poza göre hizalı
+  if (!durum || !durum.yol || durum.yol.length < 2 || !durum.poz) return null;
+  const [bx, by, bt] = durum.poz, [tx, ty] = G(robot.x, robot.z), tt = yawG();
+  const cb = Math.cos(bt), sb = Math.sin(bt), ct = Math.cos(tt), st = Math.sin(tt);
+  return durum.yol.map(q => {
+    const dx = q[0] - bx, dy = q[1] - by, lx = cb * dx + sb * dy, ly = -sb * dx + cb * dy;
+    return [tx + ct * lx - st * ly, ty + st * lx + ct * ly];
+  });
+}
 function otopilotAdim(dt) {
-  if (!otopilot || !yolG || yolG.length < 2 || (durum && durum.oneri === 'hedefe varildi')) return false;
+  if (!otopilot || !hedefG || tus.KeyW || tus.KeyA || tus.KeyS || tus.KeyD) return false;   // WASD her zaman öncelikli
+  if (durum && durum.oneri === 'hedefe varildi') return true;          // dur (WASD'yi de kilitle)
+  if (kurtarma) {
+    kurtarma.kalan -= dt;
+    if (kurtarma.tur === 'geri') hareket(Math.sin(robot.psi) * 0.25 * dt, Math.cos(robot.psi) * 0.25 * dt);
+    else robot.psi += kurtarma.yon * 0.9 * dt;
+    if (kurtarma.kalan <= 0) kurtarma = kurtarma.sonra || null;
+    return true;
+  }
+  const yol = yolSurus;
+  if (!yol || (durum && durum.oneri && durum.oneri.startsWith('yol bulunamadi'))) {
+    yolsuzT += dt;
+    if (yolsuzT > 0.6) robot.psi += 0.6 * dt;                         // yerinde dönerek etrafa bak
+    return true;
+  }
+  yolsuzT = 0;
   const [gx, gy] = G(robot.x, robot.z);
   let i = 0, enk = 1e9;
-  yolG.forEach((p, k) => { const d = Math.hypot(p[0] - gx, p[1] - gy); if (d < enk) { enk = d; i = k; } });
-  let j = i; while (j < yolG.length - 1 && Math.hypot(yolG[j][0] - gx, yolG[j][1] - gy) < 0.5) j++;
-  const hedefAci = Math.atan2(yolG[j][1] - gy, yolG[j][0] - gx);
+  yol.forEach((p, k) => { const d = Math.hypot(p[0] - gx, p[1] - gy); if (d < enk) { enk = d; i = k; } });
+  let j = i; while (j < yol.length - 1 && Math.hypot(yol[j][0] - gx, yol[j][1] - gy) < 0.35) j++;
+  const hedefAci = Math.atan2(yol[j][1] - gy, yol[j][0] - gx);
   const fark = Math.atan2(Math.sin(hedefAci - yawG()), Math.cos(hedefAci - yawG()));
-  robot.psi += Math.max(-1.5 * dt, Math.min(1.5 * dt, fark * 2.5 * dt));
-  const v = Math.abs(fark) > 0.6 ? 0.05 : 0.45;
+  robot.psi += Math.max(-1.2 * dt, Math.min(1.2 * dt, fark * 2.0 * dt));
+  const v = Math.abs(fark) > 0.5 ? 0.0 : 0.4 * (1 - Math.abs(fark) / 0.5) + 0.05;
+  const ox = robot.x, oz = robot.z;
   hareket(-Math.sin(robot.psi) * v * dt, -Math.cos(robot.psi) * v * dt);
+  const ilerleme = Math.hypot(robot.x - ox, robot.z - oz);
+  takiliT = v > 0.1 && ilerleme < v * dt * 0.3 ? takiliT + dt : 0;
+  if (takiliT > 0.5) {                                                 // duvara/eşyaya sürtüyor: geri çekil, dön
+    takiliT = 0;
+    kurtarma = { tur: 'geri', kalan: 0.8, sonra: { tur: 'don', yon: fark >= 0 ? 1 : -1, kalan: 0.6 } };
+    mesaj('otopilot: sıkıştı, geri çekiliyor');
+  }
   return true;
 }
 
@@ -467,7 +503,7 @@ function panelGuncelle(simdi) {
   if (!taze) {
     oneriEl.textContent = kartAyar && kartAyar.kart_cekiyor ? 'kart kare çekiyor, durum bekleniyor…' : 'kart bekleniyor… (araclar/sim_baslat.sh)';
     oneriEl.className = 'orta';
-  } else { oneriEl.textContent = '➜ ' + (d.oneri || '—'); oneriEl.className = d.oneri === 'yol bulunamadi' ? 'kotu' : 'iyi'; }
+  } else { oneriEl.textContent = '➜ ' + (d.oneri || '—'); oneriEl.className = (d.oneri || '').startsWith('yol bulunamadi') ? 'kotu' : 'iyi'; }
   const f = (v, k = 1, son = '') => v == null ? '—' : Number(v).toFixed(k) + son;
   const gecikme = taze && d.sira ? (simdi / 1000 - d.sira) * 1000 : null;
   kt.innerHTML = !d ? satir('durum', 'bağlantı yok', 'kotu') :
@@ -528,5 +564,20 @@ function dongu(simdi) {
   cizici.setViewport(0, 0, tuval.width, tuval.height);
   cizici.render(sahne, gorunum ? ustKam : anaKam);
   if (simdi - panelT > 100) { panelT = simdi; panelGuncelle(simdi); haritaCiz(); }
+}
+// ---------- otomatik deneme (adres seçenekleri) ----------
+// ?hedef=x,y  (G çerçevesi, m; ';' ile birden çok hedef, varınca sıradakine geçer)  &oto=1 otopilot  &ust=1 üstten görünüm
+const secenek = new URLSearchParams(location.search);
+const hedefSirasi = (secenek.get('hedef') || '').split(';').filter(Boolean).map(t => t.split(',').map(Number));
+if (secenek.get('ust') === '1') gorunum = 1;
+if (hedefSirasi.length) {
+  hedefKoy(hedefSirasi.shift());
+  if (secenek.get('oto') === '1') otopilot = true;
+  let sonIlerleme = 0;
+  setInterval(() => {
+    if (!hedefG || !hedefSirasi.length || performance.now() - sonIlerleme < 2500) return;
+    const [gx, gy] = G(robot.x, robot.z);
+    if (Math.hypot(hedefG[0] - gx, hedefG[1] - gy) < 0.35 || (durum && durum.oneri === 'hedefe varildi')) { durum = null; sonIlerleme = performance.now(); hedefKoy(hedefSirasi.shift()); otopilot = secenek.get('oto') === '1'; }
+  }, 500);
 }
 requestAnimationFrame(dongu);
