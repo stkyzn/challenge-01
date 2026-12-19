@@ -20,7 +20,8 @@ Kural: Bir işi donanıma taşıdıysan, önce/sonra ölçümünü `docs/olcumle
 | **Mosaic** | Kamera / maske / kroki panellerini birleştirme | `tiovxmosaic` | Arayüz aşamasında | ⬜ |
 | **4× A53** | Çekirdek sabitleme (bkz. bölüm 3) | `os.sched_setaffinity`, `SCHED_FIFO` | IMU ile | ⬜ |
 | **SPI + ICM-20948** | Kart IMU'su: eğim/yön (canlı) | `imu/imu-udp` (C, 100 Hz, Mahony AHRS) → UDP 127.0.0.1 → `KartImu` | Canlı düzenek | ✅ 8 Ara: kartta 100,0 Hz, paket yaşı ≤ 10 ms, durgun eğim gürültüsü en çok 0,14° (olcumler.md) |
-| **R5F** | IMU'yu Linux'tan bağımsız okuma + RPMsg | MCU+ SDK, device tree | Final (Ocak) | ⬜ |
+| **MCU R5F** | IMU'yu Linux'tan bağımsız okuma (1 kHz) + AHRS + RPMsg | Kendi FreeRTOS firmware'imiz `mcu/r5f_imu/` (MCU+ SDK 10.01, MCU_MCSPI0 CS3), köprü `imu/r5f_kopru` → aynı UDP | Teslim | ✅ 19 Ara: kartta çalışıyor; 1000 Hz, sapma en çok 1 µs (yükte de); Linux'ta aynı iş yükte 8,2 ms (FIFO ile 127 µs). Yalnız Linux IPC (haritada 0xA5000000 kullanımı 0). CS0–CS2 EPOL düzeltmesi gerekti (`docs/olcumler.md`) |
+| **MCU R5F — öğrenici** | Çalışırken öğrenme: segmentasyon başlığının SGD ile uyarlanması | Aynı firmware, `r5f_ogren.c` (RPMsg uç nokta 15), Linux `src/kroki/ogrenen.py`, C7x tarafı `kroki_seg_ogren` (ağırlık TIDL girdisi) | Teslim | ✅ 19 Ara: kartta R5F = Python (göreli 1,5·10⁻⁸), SGD 2,2 ms/128 örnek, öğrenirken IMU sapması ≤ 6 µs; ayrıntı `araclar/ogrenen/README.md` |
 | **GPU** | Kroki çizimi | OpenGL ES (sürücü varsa) | Final | ⬜ |
 
 ### Bilerek kullanılmayanlar (README'de gerekçesiyle yaz)

@@ -67,7 +67,13 @@ class KartImu:
         """t anına (time.monotonic; ör. karenin çekildiği an) en yakın dördey; t None ise en sonuncusu."""
         if t is None or not self.gecmis:
             return self.q
-        en = min(reversed(self.gecmis), key=lambda e: abs(e[0] - t))
+        while True:   # okuma iş parçacığı eklerken deque üzerinde gezinmek RuntimeError verir: anlık kopya al
+            try:
+                gecmis = tuple(self.gecmis)
+                break
+            except RuntimeError:
+                continue
+        en = min(reversed(gecmis), key=lambda e: abs(e[0] - t))
         return en[1]
 
     @staticmethod

@@ -10,3 +10,9 @@ echo "derlendi: $(pwd)/libkroki_astar_$(uname -m).so"
 cd "$kok/imu"
 gcc -O2 -Wall -o imu-udp main.c icm20948.c ahrs.c mag_cal.c fft_client.c -lm
 echo "derlendi: $(pwd)/imu-udp"
+gcc -O2 -Wall -o r5f_kopru r5f_kopru.c mag_cal.c -lm
+echo "derlendi: $(pwd)/r5f_kopru   (MCU R5F IMU firmware'i → UDP köprüsü; mcu/r5f_imu/r5f.sh)"
+
+# R5F karşılaştırması için Linux tarafı 1 kHz IMU zamanlama ölçümü
+gcc -O2 -Wall -o jitter_linux jitter_linux.c icm20948.c -lm
+echo "derlendi: $(pwd)/jitter_linux   (R5F karşılaştırması: Linux 1 kHz zamanlama)"

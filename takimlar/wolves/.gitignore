@@ -11,3 +11,13 @@ imu/imu_mag_cal.conf
 araclar/c7x_geometri/geo.onnx
 araclar/c7x_geometri/B.npy
 araclar/c7x_geometri/art*/
+imu/r5f_kopru
+mcu/r5f_imu/ti-arm-clang/obj/
+mcu/r5f_imu/ti-arm-clang/generated/
+mcu/r5f_imu/ti-arm-clang/*.out
+mcu/r5f_imu/ti-arm-clang/*.map
+mcu/r5f_imu/ti-arm-clang/*.appimage*
+mcu/r5f_imu/ti-arm-clang/*.rprc*
+mcu/r5f_imu/ti-arm-clang/syscfg_c.rov.xs
+imu/jitter_linux
+model/artifacts_ogren*/tempDir/

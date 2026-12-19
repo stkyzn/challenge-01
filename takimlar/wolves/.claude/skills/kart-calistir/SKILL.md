@@ -14,6 +14,7 @@ Sabitler (bir kez doldur):
 2. Takım klasörünü gönder (eğitim verisi, .git ve derlenmiş `.so` hariç: kartta `araclar/c_derle.sh` ile üretilen aarch64 `.so` `--delete` ile silinmesin):
    ```bash
    rsync -az --delete --exclude '.git' --exclude 'training/data/' --exclude '__pycache__/' --exclude 'src/kroki/c/*.so' --exclude 'imu/imu-udp' --exclude 'imu/imu_mag_cal.conf' \
+     --exclude 'imu/r5f_kopru' --exclude 'imu/jitter_linux' --exclude 'mcu/r5f_imu/ti-arm-clang/' --exclude 'tempDir/' \
      "$ROOT/takimlar/wolves/" "$KART:$KART_REPO/takimlar/wolves/"
    ```
 3. Komutu çalıştır (çıktıyı kısalt):

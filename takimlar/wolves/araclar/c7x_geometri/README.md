@@ -20,4 +20,21 @@ desteklediği Conv/Mul/Add/Abs işlemleri). Bölme yok, değerler [-1, 1] civar�
 
 İlk sonuç (15 Ara 2026, PC öykünmesi, sentetik akış): 7/7 düğüm C7x, CPU 0. 16 bit: 3 örneğin 2'sinde float ile
 fark ≤ 0,002 px, birinde p95 1,7 px (kalibrasyon aralığı dışı parametre). 8 bit: medyan fark 0,1–2 px → 16 bit kullanılacak.
-Sıradaki: gerçek DOF akışı + model maskesiyle (kartta) parametre kestirimi ve çelişki haritasının doğruluğu.
+
+Gerçek veri (19 Ara 2026, `gercek_dogrula.py`): fr1_floor (eğitimde yok, etiketli), ardışık kare çiftleri (~15 Hz), kart bağlı
+olmadığı için DMPAC-DOF yerine OpenCV DIS akışı; 8 parametre model "zemin" dediği hücrelerde sağlam en küçük karelerle kestirilir,
+artık `geo.onnx` ile (CPU'da; aynı grafik C7x'e derleniyor) hesaplanır. 128×72 hücre:
+
+| | Sonuç |
+|---|---|
+| Artık, gerçek zemin ve gerçek engel hücrelerini ayırma (tüm hücreler) | AUC 0,82 |
+| Model "zemin" dediği hücrelerde hatalıyı (gerçek engel) ayırma | AUC 0,68 |
+| Model "engel" dediği hücrelerde hatalıyı (gerçek zemin) ayırma | AUC 0,74 |
+| Yalnız model (297 kare) | mIoU 0,8406, tehlikeli %2,89, kaçan %4,75 |
+| + sahte zemin düzeltmesi (en iyi eşik) | mIoU 0,8402 (tehlikeli %2,85) |
+| + sahte engel düzeltmesi (en iyi eşik) | mIoU 0,8410 |
+
+Sonuç: sinyal var ama tek karede piksel çevirmeye yetmiyor; denetim değerlendirmeye ve uygulamaya **katılmadı**. Sıradaki:
+kanıtı krokinin log-odds birikimine yumuşak olarak katmak (çok karelik birikim gürültüyü azaltır) ve kartta gerçek DOF ile ölçmek.
+
+    ~/Projects/egitim-venv/bin/python gercek_dogrula.py ~/Projects/veri/test_tum/fr1_floor --atla 455:530 [--ornek-yaz DIZIN]

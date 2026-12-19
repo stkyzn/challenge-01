@@ -248,9 +248,10 @@ class ModelIsi(threading.Thread):
     """Segmentasyon ayrı iş parçacığında: ana döngü n. kareyi işlerken model n+1. kareyi çıkarır (TIDL C7x'te
     çalışırken onnxruntime GIL'i bırakır). Kuyruk 1 elemanlı: ana döngü yetişemezse model bekler, sonra en yeni kareyi alır."""
 
-    def __init__(self, lf, sess, giris, H, W):
+    def __init__(self, lf, sess, giris, H, W, ogren=None):
         super().__init__(daemon=True)
         self.lf, self.sess, self.giris, self.H, self.W = lf, sess, giris, H, W
+        self.ogren = ogren                   # CanliOgrenme: model çalışma anında ağırlık alan başlıkla (C7x) koşar
         self.q = queue.Queue(maxsize=1)
         self.calis = True
         self.atlanan = self.son_n = 0
@@ -264,11 +265,20 @@ class ModelIsi(threading.Thread):
             self.atlanan += n - self.son_n - 1 if self.son_n else 0
             self.son_n = n
             t = time.perf_counter()
-            m = self.sess.run(None, {self.giris: np.ascontiguousarray(frame.transpose(2, 0, 1)[None])})[0]
+            x = np.ascontiguousarray(frame.transpose(2, 0, 1)[None])
+            ek = None
+            if self.ogren is None:
+                m = self.sess.run(None, {self.giris: x})[0]
+            else:                            # uyarlanan başlık: w, b MCU R5F'in son öğrendiği ağırlık
+                wb = self.ogren.agirlik()
+                _, fark, Fh, L = self.sess.run(None, {self.giris: x, "w": wb[:304].reshape(1, 304, 1, 1),
+                                                      "b": np.full((1, 1, 1, 1), wb[304], np.float32)})
+                m = (cv2.resize(fark[0, 0], (self.W, self.H), interpolation=cv2.INTER_LINEAR) > 0).astype(np.uint8)
+                ek = (Fh[0], L[0, 1] - L[0, 0])      # 2x2 havuzlu özellik, orijinal başlığın logit farkı
             ms = (time.perf_counter() - t) * 1000
             while self.calis:
                 try:
-                    self.q.put((frame, ts, n, pos, m.reshape(self.H, self.W), ms), timeout=0.1)
+                    self.q.put((frame, ts, n, pos, m.reshape(self.H, self.W), ms, ek), timeout=0.1)
                     break
                 except queue.Full:
                     pass
@@ -346,6 +356,10 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
     ap.add_argument("--onnx", default=str(KOK / "model" / "kroki_seg.onnx"))
     ap.add_argument("--artifacts", default=str(KOK / "model" / "artifacts"))
     ap.add_argument("--cpu", action="store_true", help="TIDL yerine yalnızca CPU (PC'de)")
+    ap.add_argument("--ogren", choices=("yok", "r5f", "py"), default="yok",
+                    help="çalışırken öğrenen başlık: r5f = öğrenme MCU R5F firmware'inde (mcu/r5f_imu, r5f.sh yukle), "
+                         "py = aynı kural Python'da; model kroki_seg_ogren + artifacts_ogren2 (C7x, ağırlık girdisi)")
+    ap.add_argument("--ogren-aralik", type=float, default=0.5, help="iki öğrenme adımı arası en az sn")
     ap.add_argument("--imu", required=egim_kaynagi is None, help="kart[:port] | sabit:<eğim>,<yuvarlanma>")
     ap.add_argument("--h", type=float, default=0.60, help="kamera yüksekliği (m)")
     ap.add_argument("--hedef", choices=("baslangic", "kesif", "nokta"), default="baslangic",
@@ -375,6 +389,14 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
     signal.signal(signal.SIGTERM, _sinyal)
     signal.signal(signal.SIGHUP, _sinyal)    # terminal/ssh kapandı: varsayılan (anında ölüm) yerine düzgün kapanış
     sys.stdout, sys.stderr = _GuvenliCikis(sys.stdout), _GuvenliCikis(sys.stderr)
+    ogren = None
+    if a.ogren != "yok":
+        from kroki.ogrenen import CanliOgrenme
+        if a.onnx == str(KOK / "model" / "kroki_seg.onnx"):
+            a.onnx = str(KOK / "model" / "kroki_seg_ogren.onnx")
+        if a.artifacts == str(KOK / "model" / "artifacts"):
+            a.artifacts = str(KOK / "model" / "artifacts_ogren2")
+        ogren = CanliOgrenme(np.load(KOK / "araclar" / "ogrenen" / "bas0.npy"), arka=a.ogren, en_az_aralik=a.ogren_aralik)
     sess = oturum(a.onnx, a.artifacts, a.cpu)
     giris = sess.get_inputs()[0].name
     H, W = sess.get_inputs()[0].shape[2:]
@@ -415,7 +437,7 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
     pl = Planlayici(bilinmeyen=a.bilinmeyen)
     plan = PlanIsi(pl, kr, a.hedef, a.planla_sn)
     plan.start()
-    model = ModelIsi(lf, sess, giris, H, W)
+    model = ModelIsi(lf, sess, giris, H, W, ogren=ogren)
     model.start()
     durum = {"mod": a.hedef, "model_turu": etiket, "poz_turu": a.poz}
     istek = {}
@@ -472,7 +494,7 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
             if a.sure and time.monotonic() - t_bas >= a.sure:
                 break
             try:
-                frame, ts, n, pos, m, ms_model = model.q.get(timeout=0.1)
+                frame, ts, n, pos, m, ms_model, ozellik = model.q.get(timeout=0.1)
             except queue.Empty:
                 continue
             son_n = n
@@ -496,8 +518,14 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
                         dof_eksik += 1
                         akislar = []                 # eksik aralık: ölçüm yok, sabit hız (odometry)
                 poz = odo.guncelle(None, m, g, t_odo, akislar=akislar, dyaw=dyaw)
+                if ogren is not None and ozellik is not None and akislar and ogren.hazir_mi():
+                    from kroki.ogrenen import dof_hucre_akisi
+                    ogren.ver(ozellik[0], dof_hucre_akisi(akislar, W, H), d0=ozellik[1])   # DMPAC-DOF → sahte etiket → R5F
             else:
-                poz = odo.guncelle(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), m, g, t_odo, dyaw=dyaw)
+                gri = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                poz = odo.guncelle(gri, m, g, t_odo, dyaw=dyaw)
+                if ogren is not None and ozellik is not None:
+                    ogren.ver(ozellik[0], None, gri, d0=ozellik[1])            # DOF yok (PC): akış iş parçacığında DIS
             son_pos_odo = pos
             poz_odo, odo_hata = poz, None
             if hasattr(egk, "gercek_poz"):
@@ -566,6 +594,9 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
             poz_dosya.close()
         print(f"bitti: {son_n} kare, atlanan {model.atlanan}, köşe araması {odo.tespit}, "
               f"reddedilen adım {odo.reddedilen}, DOF eksik aralık {dof_eksik}", flush=True)
+        if ogren is not None:
+            print(ogren.ozet(), flush=True)
+            ogren.kapat()
         if gor and gor.parca:
             kc, pn, jp = np.mean(gor.parca, axis=0)
             print(f"pano parçaları (ort. ms): kroki_ciz {kc:.1f}, pano {pn:.1f}, yayın(JPEG) {jp:.1f}, "

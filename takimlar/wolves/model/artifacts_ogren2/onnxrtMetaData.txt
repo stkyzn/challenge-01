@@ -1,0 +1,7 @@
+numGraphNodes=129
+0:subGraphName=subgraph_0
+0:numInputs=3
+0:numOutputs=4
+0:inputIdx=0,126,132
+0:inDataNames=inputNet_IN,w,b
+0:outDataNames=Fh,/m/decoders.0/pred/pred.1/pred.1.0/Conv_output_0,zeminTIDL_cast_out,fark

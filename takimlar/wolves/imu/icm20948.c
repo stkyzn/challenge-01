@@ -16,13 +16,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "icm20948.h"
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(ICM20948_R5F)
+/* MCU R5F (FreeRTOS, MCU+ SDK): the bus is MCU_MCSPI0 driven by r5f_imu.c, logs go to the remoteproc trace buffer. */
+#include <kernel/dpl/ClockP.h>
+#include <kernel/dpl/DebugP.h>
+typedef uint32_t useconds_t;
+#define usleep(us) ClockP_usleep((uint32_t)(us))
+#define ICM_LOG(...) DebugP_log(__VA_ARGS__)
+#define ICM_INFO(...) DebugP_log(__VA_ARGS__)
+/* Full-duplex transfer of len bytes on the IMU chip select; returns 0 on success. Implemented by the firmware. */
+extern int icm20948_r5f_transfer(const uint8_t* tx, uint8_t* rx, uint32_t len);
+#else
 #include <fcntl.h>
 #include <linux/spi/spidev.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#define ICM_LOG(...) fprintf(stderr, __VA_ARGS__)
+#define ICM_INFO(...) fprintf(stdout, __VA_ARGS__)
+#endif
 
 /*!< Largest single bus read this driver issues, in bytes. Sized for the
      accel + gyro + temp + magnetometer burst in icm20948_get_agmt. */
@@ -51,6 +66,48 @@
 /*!< Peak-to-peak gyro spread tolerated during bias calibration, deg/s. */
 #define ICM20948_GYRO_CAL_MAX_SPREAD 1.5f
 
+#if defined(ICM20948_R5F)
+static int icm20948_write_spi(icm20948_handle_t sensor, const uint8_t reg_start_addr, const uint8_t data_buf)
+{
+    const icm20948_dev_t* sens = sensor;
+    uint8_t tx[2] = {reg_start_addr, data_buf};
+    uint8_t rx[2];
+    if (icm20948_r5f_transfer(tx, rx, 2u) != 0)
+    {
+        ICM_LOG("%s Failed to write to the SPI bus.\n", sens->tag);
+        return -1;
+    }
+    return 0;
+}
+
+static int icm20948_read_spi(icm20948_handle_t sensor, const uint8_t reg_start_addr, uint8_t* data_buf,
+                             const uint8_t data_len)
+{
+    const icm20948_dev_t* sens = sensor;
+    uint8_t tx[ICM20948_MAX_TRANSFER + 1] = {0};
+    uint8_t rx[ICM20948_MAX_TRANSFER + 1] = {0};
+    if (data_len > ICM20948_MAX_TRANSFER)
+    {
+        ICM_LOG("%s SPI read of %u bytes exceeds the %u byte limit.\n", sens->tag, data_len, ICM20948_MAX_TRANSFER);
+        return -1;
+    }
+    tx[0] = reg_start_addr | 0x80;
+    if (icm20948_r5f_transfer(tx, rx, data_len + 1u) != 0)
+    {
+        ICM_LOG("%s Failed to read from the SPI bus.\n", sens->tag);
+        return -1;
+    }
+    memcpy(data_buf, rx + 1, data_len);
+    return 0;
+}
+
+int icm20948_spi_bus_init(icm20948_handle_t sensor, const char* dev_path)
+{
+    (void)dev_path; /* the MCSPI channel is opened by the firmware (SysConfig CONFIG_MCSPI_IMU) */
+    ((icm20948_dev_t*)sensor)->fd = -1;
+    return 0;
+}
+#else
 static const uint32_t spi_speed = 10000000;
 static const uint8_t spi_bits = 8;
 static const uint16_t spi_delay = 0;
@@ -77,7 +134,7 @@ static int icm20948_write_spi(icm20948_handle_t sensor, const uint8_t reg_start_
     ret = ioctl(sens->fd, SPI_IOC_MESSAGE(1), &tr);
     if (ret < 0)
     {
-        fprintf(stderr, "%s Failed to write to the SPI bus.\n", sens->tag);
+        ICM_LOG("%s Failed to write to the SPI bus.\n", sens->tag);
         return -1;
     }
 
@@ -97,7 +154,7 @@ static int icm20948_read_spi(icm20948_handle_t sensor, const uint8_t reg_start_a
 
     if (data_len > ICM20948_MAX_TRANSFER)
     {
-        fprintf(stderr, "%s SPI read of %u bytes exceeds the %u byte limit.\n", sens->tag, data_len,
+        ICM_LOG("%s SPI read of %u bytes exceeds the %u byte limit.\n", sens->tag, data_len,
                 ICM20948_MAX_TRANSFER);
         return -1;
     }
@@ -117,7 +174,7 @@ static int icm20948_read_spi(icm20948_handle_t sensor, const uint8_t reg_start_a
     ret = ioctl(sens->fd, SPI_IOC_MESSAGE(1), &tr);
     if (ret < 0)
     {
-        fprintf(stderr, "%s Failed to read from the SPI bus.\n", sens->tag);
+        ICM_LOG("%s Failed to read from the SPI bus.\n", sens->tag);
         return -1;
     }
     memcpy(data_buf, rx_buf + 1, data_len);
@@ -131,40 +188,42 @@ int icm20948_spi_bus_init(icm20948_handle_t sensor, const char* dev_path)
     sens->fd = open(dev_path, O_RDWR);
     if (sens->fd < 0)
     {
-        fprintf(stderr, "%s Failed to open SPI device\n", sens->tag);
+        ICM_LOG("%s Failed to open SPI device\n", sens->tag);
         return -1;
     }
     ret = ioctl(sens->fd, SPI_IOC_WR_MODE, &spi_mode);
     if (ret < 0)
     {
-        fprintf(stderr, "%s Failed to set SPI mode\n", sens->tag);
+        ICM_LOG("%s Failed to set SPI mode\n", sens->tag);
         close(sens->fd);
         return -1;
     }
     ret = ioctl(sens->fd, SPI_IOC_WR_BITS_PER_WORD, &spi_bits);
     if (ret < 0)
     {
-        fprintf(stderr, "%s Failed to set SPI bits per word\n", sens->tag);
+        ICM_LOG("%s Failed to set SPI bits per word\n", sens->tag);
         close(sens->fd);
         return -1;
     }
     ret = ioctl(sens->fd, SPI_IOC_WR_MAX_SPEED_HZ, &spi_speed);
     if (ret < 0)
     {
-        fprintf(stderr, "%s Failed to set SPI speed\n", sens->tag);
+        ICM_LOG("%s Failed to set SPI speed\n", sens->tag);
         close(sens->fd);
         return -1;
     }
-    fprintf(stdout, "%s SPI bus and device initialized successfully\n", sens->tag);
+    ICM_INFO("%s SPI bus and device initialized successfully\n", sens->tag);
     return ret;
 }
+
+#endif /* ICM20948_R5F */
 
 icm20948_handle_t icm20948_create(icm20948_data_t* data, char* tag)
 {
     icm20948_dev_t* sensor = (icm20948_dev_t*)calloc(1, sizeof(icm20948_dev_t));
     if (!sensor)
     {
-        fprintf(stderr, "%s Memory allocation failed\n", tag);
+        ICM_LOG("%s Memory allocation failed\n", tag);
         return NULL;
     }
 
@@ -184,10 +243,12 @@ void icm20948_delete(icm20948_handle_t sensor)
     {
         return;
     }
+#if !defined(ICM20948_R5F)
     if (sens->fd >= 0)
     {
         close(sens->fd);
     }
+#endif
     free(sens);
 }
 
@@ -515,7 +576,7 @@ static void icm20948_aux_probe(icm20948_dev_t* sens, const char* label, uint8_t 
 
     ret = icm20948_mag_read(sensor, ICM20948_MAG_WIA_1, &wia);
 
-    fprintf(stderr, "%s     %-34s MST_STATUS=0x%02X WIA1=0x%02X %s\n", sens->tag, label, sens->aux_status, wia,
+    ICM_LOG("%s     %-34s MST_STATUS=0x%02X WIA1=0x%02X %s\n", sens->tag, label, sens->aux_status, wia,
             (ret == 0 && wia == ICM20948_MAG_WIA_1_VAL) ? "<-- WORKS" : "");
 }
 
@@ -543,14 +604,13 @@ static void icm20948_mag_report_failure(icm20948_dev_t* sens, bool verbose)
         (void)icm20948_read_spi(sensor, ICM20948_I2C_MST_CTRL, &mst_ctrl, 1);
     (void)icm20948_set_bank(sensor, 0);
 
-    fprintf(stderr, "%s   USER_CTRL=0x%02X INT_PIN_CFG=0x%02X LP_CONFIG=0x%02X PWR_MGMT_1=0x%02X\n", sens->tag,
+    ICM_LOG("%s   USER_CTRL=0x%02X INT_PIN_CFG=0x%02X LP_CONFIG=0x%02X PWR_MGMT_1=0x%02X\n", sens->tag,
             user_ctrl, int_pin_cfg, lp_config, pwr_mgmt_1);
-    fprintf(stderr, "%s   I2C_MST_CTRL=0x%02X (bank 3) I2C_MST_STATUS=0x%02X\n", sens->tag, mst_ctrl, sens->aux_status);
+    ICM_LOG("%s   I2C_MST_CTRL=0x%02X (bank 3) I2C_MST_STATUS=0x%02X\n", sens->tag, mst_ctrl, sens->aux_status);
 
     if ((sens->aux_status & ICM20948_I2C_SLV4_DONE) != 0 && (sens->aux_status & ICM20948_I2C_SLV4_NACK) != 0)
     {
-        fprintf(stderr,
-                "%s   The auxiliary bus is running but nothing answered at 0x%02X. The\n"
+        ICM_LOG("%s   The auxiliary bus is running but nothing answered at 0x%02X. The\n"
                 "%s   magnetometer is unpowered, absent, or not on the auxiliary bus.\n",
                 sens->tag, ICM20948_MAG_ADDRESS, sens->tag);
         return;
@@ -558,8 +618,7 @@ static void icm20948_mag_report_failure(icm20948_dev_t* sens, bool verbose)
 
     if (!verbose)
     {
-        fprintf(stderr,
-                "%s   The auxiliary I2C master never completed a transaction, so nothing\n"
+        ICM_LOG("%s   The auxiliary I2C master never completed a transaction, so nothing\n"
                 "%s   reached the magnetometer. Re-run with --mag-debug to probe further.\n",
                 sens->tag, sens->tag);
         return;
@@ -569,16 +628,14 @@ static void icm20948_mag_report_failure(icm20948_dev_t* sens, bool verbose)
     // registers are even reachable before blaming the clocking.
     if (!icm20948_aux_bank_writable(sensor))
     {
-        fprintf(stderr,
-                "%s   Bank 3 register writes are not taking effect, so the auxiliary\n"
+        ICM_LOG("%s   Bank 3 register writes are not taking effect, so the auxiliary\n"
                 "%s   master cannot be configured at all. This is a host bus problem,\n"
                 "%s   not a magnetometer problem.\n",
                 sens->tag, sens->tag, sens->tag);
         return;
     }
 
-    fprintf(stderr,
-            "%s   Bank 3 is writable but the master never cycles. Trying each\n"
+    ICM_LOG("%s   Bank 3 is writable but the master never cycles. Trying each\n"
             "%s   documented clocking arrangement:\n",
             sens->tag, sens->tag);
 
@@ -588,8 +645,7 @@ static void icm20948_mag_report_failure(icm20948_dev_t* sens, bool verbose)
     icm20948_aux_probe(sens, "continuous, LP_EN=0", 0x00, 0x00, false);
     icm20948_aux_probe(sens, "continuous, LP_EN=1", 0x00, 0x00, true);
 
-    fprintf(stderr,
-            "%s   If none worked, the auxiliary bus is held low or the AK09916 is not\n"
+    ICM_LOG("%s   If none worked, the auxiliary bus is held low or the AK09916 is not\n"
             "%s   powered. If one worked, that arrangement is the fix.\n",
             sens->tag, sens->tag);
 }
@@ -679,19 +735,19 @@ int icm20948_mag_init(icm20948_handle_t sensor, icm20948_mag_mode_t mode, bool d
 
     if (!identified)
     {
-        fprintf(stderr, "%s Magnetometer id mismatch, expected 0x%02X 0x%02X but read 0x%02X 0x%02X after %u tries\n",
+        ICM_LOG("%s Magnetometer id mismatch, expected 0x%02X 0x%02X but read 0x%02X 0x%02X after %u tries\n",
                 sens->tag, ICM20948_MAG_WIA_1_VAL, ICM20948_MAG_WIA_2_VAL, wia[0], wia[1],
                 ICM20948_MAG_START_ATTEMPTS);
         icm20948_mag_report_failure(sens, debug);
         return -1;
     }
 
-    fprintf(stdout, "%s Magnetometer AK09916 detected (0x%02X 0x%02X)\n", sens->tag, wia[0], wia[1]);
+    ICM_INFO("%s Magnetometer AK09916 detected (0x%02X 0x%02X)\n", sens->tag, wia[0], wia[1]);
 
     ret = icm20948_mag_write(sensor, ICM20948_MAG_CNTL_2, (uint8_t)mode);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Magnetometer mode set failed!\n", sens->tag);
+        ICM_LOG("%s Magnetometer mode set failed!\n", sens->tag);
         return ret;
     }
     usleep(ICM20948_MAG_XFER_WAIT_US);
@@ -940,7 +996,7 @@ int icm20948_calibrate_gyro(icm20948_handle_t sensor, int samples, int interval_
         const float spread = hi[axis] - lo[axis];
         if (spread > ICM20948_GYRO_CAL_MAX_SPREAD)
         {
-            fprintf(stderr, "%s Gyro calibration failed: axis %d moved %.2f deg/s, keep the board still.\n", sens->tag,
+            ICM_LOG("%s Gyro calibration failed: axis %d moved %.2f deg/s, keep the board still.\n", sens->tag,
                     axis, (double)spread);
             return -1;
         }
@@ -964,7 +1020,7 @@ int icm20948_check_online(icm20948_handle_t sensor)
     }
     if (device_id != ICM20948_WHO_AM_I_VAL)
     {
-        fprintf(stderr, "%s Device offline!\n", sens->tag);
+        ICM_LOG("%s Device offline!\n", sens->tag);
         return -1;
     }
     return 0;
@@ -993,7 +1049,7 @@ int icm20948_set_gyro_fs(icm20948_handle_t sensor, icm20948_gyro_fs_t gyro_fs)
     ret = icm20948_write_spi(sensor, ICM20948_GYRO_CONFIG_1, tmp);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Set gyro fs failed!\n", sens->tag);
+        ICM_LOG("%s Set gyro fs failed!\n", sens->tag);
         return ret;
     }
     // if set gyro fs success, record to sensor
@@ -1022,7 +1078,7 @@ int icm20948_set_acce_fs(icm20948_handle_t sensor, icm20948_acce_fs_t acce_fs)
     ret = icm20948_write_spi(sensor, ICM20948_ACCEL_CONFIG, tmp);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Set acce fs failed!\n", sens->tag);
+        ICM_LOG("%s Set acce fs failed!\n", sens->tag);
         return ret;
     }
     // if set acce fs success, record to sensor
@@ -1102,7 +1158,7 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
     ret = icm20948_reset(icm20948);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Reset failed!\n", sens->tag);
+        ICM_LOG("%s Reset failed!\n", sens->tag);
         return ret;
     }
 
@@ -1113,7 +1169,7 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
     ret = icm20948_wake_up(icm20948);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Wake up failed!\n", sens->tag);
+        ICM_LOG("%s Wake up failed!\n", sens->tag);
         return ret;
     }
     usleep(20000);
@@ -1121,7 +1177,7 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
     ret = icm20948_set_bank(icm20948, 0);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Set bank failed!\n", sens->tag);
+        ICM_LOG("%s Set bank failed!\n", sens->tag);
         return ret;
     }
 
@@ -1141,13 +1197,13 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
     ret = icm20948_get_deviceid(icm20948, &device_id);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Get device id failed!\n", sens->tag);
+        ICM_LOG("%s Get device id failed!\n", sens->tag);
         return ret;
     }
-    fprintf(stdout, "%s Device ID:0x%02X\n", sens->tag, device_id);
+    ICM_INFO("%s Device ID:0x%02X\n", sens->tag, device_id);
     if (device_id != ICM20948_WHO_AM_I_VAL)
     {
-        fprintf(stderr, "%s Device id mismatch!\n", sens->tag);
+        ICM_LOG("%s Device id mismatch!\n", sens->tag);
         return -1;
     }
 
@@ -1162,8 +1218,7 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
         {
             if (config->mag_required)
                 return ret;
-            fprintf(stderr,
-                    "%s Continuing without the magnetometer. Roll and pitch stay absolute,\n"
+            ICM_LOG("%s Continuing without the magnetometer. Roll and pitch stay absolute,\n"
                     "%s but yaw is gyro-only and will drift.\n",
                     sens->tag, sens->tag);
         }
@@ -1198,7 +1253,7 @@ int icm20948_configure(icm20948_handle_t icm20948, const icm20948_config_t* conf
     ret = icm20948_set_sample_rate_div(icm20948, config->sample_rate_div);
     if (ret != 0)
     {
-        fprintf(stderr, "%s Set sample rate failed!\n", sens->tag);
+        ICM_LOG("%s Set sample rate failed!\n", sens->tag);
         return ret;
     }
 

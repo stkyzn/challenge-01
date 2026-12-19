@@ -28,7 +28,9 @@ Model senaryodan bağımsız tek bir şeyi öğrenir: *bu piksel yürünebilir d
 - **Taşıma ve güç:** Kart, kamera ve powerbank birlikte taşınır; çalışırken PC ya da internet gerekmez. Ekran kaydı kartta VPU ile alınır (`--kayit`). Geliştirmede arayüz USB-C kablosu üzerinden (yerel bağlantı, internet değil) PC tarayıcısında izlendi.
 - **Geliştirme ve ölçüm (canlı sistemin parçası değil):** TUM RGB-D veri seti üç iş için kullanıldı: eğitim verisi (`training/`), doğruluk ölçümü (gerçek konum ve derinlik kayıtlı olduğu için; `araclar/odometri_dogrula.py`, `ipm_dogrula.py`) ve kamera düzeneği yokken uygulamayı kayıtlı videoyla çalıştırma (`araclar/app_tum.py`). TUM'a özgü kodun tamamı `araclar/tum.py`'dedir; `src/kroki/` yalnızca canlı sistemi (kamera + kart IMU'su) içerir.
 
-![Düzenek](docs/duzenek.jpg)
+![Kartta çalışan KROKİ arayüzü](docs/kroki_arayuz.jpg)
+
+*Kartta VPU ile kaydedilmiş arayüz (TUM pioneer_360 kaydıyla, kamera düzeneği yokken): sol üst segmentasyon (yeşil zemin, kırmızı engel; TIDL 20,4 ms), sol alt kuş bakışı, sağda biriken kroki, mavi izlenen yol, yeşil A* yolu ve yön önerisi.*
 
 ## Kurulum ve çalıştırma
 
@@ -72,9 +74,9 @@ sudo python3 olcum/calistir.py --takim wolves
   - *SUN RGB-D* (Song vd., CVPR 2015; NYU kısmı hariç, Kinect v2 / RealSense / Xtion ile çekilmiş binlerce farklı iç mekân): kare başına nesne adlarından floor, ground, halı/kilim/paspas → zemin, diğerleri → engel (`training/sunrgbd_hazirla.py`). Resmi bölme: eğitim 4306 kare, test bölümünden 587 kare doğrulama. İnsan içeren 197 kare atıldı.
   - *TUM RGB-D fr3* (CC BY 4.0; structure_texture_near, nostructure_texture_near_withloop, structure_notexture_near — eğitimdeki salondan farklı bir salon, kamera 0,76–1,02 m, yere yakından bakış; yerde posterler zemin, kumaş kaplı kutular engel): maskeler derinlikten otomatik (`training/otomatik_etiket.py`, `training/veri_hazirla.py --onek rgbd_dataset_freiburg3_`), 1183 kare. Kayıtlarda insan yok.
   - *3D simülasyon evi* (`araclar/sim/`, kendi yaptığımız three.js sahnesi): kusursuz etiket (zemin meshleri ayrı çizilir), rastgele görünüm (zemin dokusu ve tonu, duvar renkleri, ışık, fazladan kutular; eğim 0–35°, kamera 0,35–0,7 m), 1600 kare. Amaç: kamera duvara/zemine çok yakın bakınca zeminin kaçırılması. Aynı evin değiştirilmemiş görünümünden 400 karelik ayrı ölçüm seti (`sim_ev`) eğitime girmez; ama geometri aynı olduğundan bağımsız test sayılmaz.
-  - *Bağımsız test (eğitimde ve model seçiminde yok):* TUM fr1_floor (başka bir ofis, kamera 0,61 m; insan görünen 77 kare çıkarıldı), derinlikten otomatik etiket, 683 kare.
+  - *Bağımsız test (eğitime hiç girmedi):* TUM fr1_floor (başka bir ofis, kamera 0,61 m; insan görünen kareler çıkarıldı), derinlikten otomatik etiket, 683 kare. Açık not: hata analizinde ve karar eşiğinin (engel payı) seçiminde diğer setlerle birlikte bu sete de bakıldı; ağırlıklar bu kareleri hiç görmedi.
   - Tüm kareler 512×288'e **kırpmadan** ölçeklendi (kartta tiovxmultiscaler'ın yaptığıyla aynı geometri).
-- **Test verisi:** `test-seti/` — eğitimde kullanılmayan kendi mekânlarımızdan (koridor, ev vb.) telefonla çekilen videolardan seçilmiş kareler; maskeler model ön etiketiyle başlatılıp elle düzeltilir. Biçim: [Test Seti Biçimleri](https://docs.t3gemstone.org/tr/competitions/t3-gemstone-challenge/edge-ai/test-set-formats) → Segmentasyon (`siniflar.txt`, `goruntuler/`, `maskeler/`; 255 = yok sayılır). *Hazırlanıyor.*
+- **Test verisi:** `test-seti/` — yukarıdaki bağımsız TUM fr1_floor kaydından **304 kare** (iki karede bir; ayak/bacak görünen 455–530 arası kareler ve daha önce çıkarılan insanlı kareler yok). Ofis, eğitimdeki hiçbir mekânla aynı değil; ağırlıklar bu kareleri görmedi. Maskeler Kinect derinliğinden otomatik (RANSAC zemin düzlemi; 1 zemin, 0 engel, 255 derinlik yok/kenar). Kaynak zaman damgaları `test-seti/kaynak.csv`'de. Biçim: [Test Seti Biçimleri](https://docs.t3gemstone.org/tr/competitions/t3-gemstone-challenge/edge-ai/test-set-formats) → Segmentasyon (`siniflar.txt`, `goruntuler/`, `maskeler/`; 255 = yok sayılır). Lisans: TUM RGB-D, CC BY 4.0 (Sturm vd., IROS 2012).
 - **Eğitim süreci:** PC'de, yalnız CPU (PyTorch 2.4.0, `~/Projects/egitim-venv`; betikler `training/`). TI model zoo'nun COCO üzerinde ön-eğitimli ağırlıklarından ince ayar: önce TUM salonu (12 tur × ~8,4 dk), sonra salon + NYU (6 tur × ~13,6 dk), sonra salon + NYU + SUN RGB-D (6 tur × ~31 dk), en son + TUM fr3 ve "yere yakın bakış" çoğaltmasıyla (3 tur × ~39 dk), son olarak + simülasyon verisi (3 tur × ~44 dk). AdamW, lr 2e-4 (OneCycle), çevirme + ölçekle-kırp + parlaklık + loş ortam (gama, kararma, gürültü) çoğaltması. En iyi model doğrulama mIoU ortalamasıyla seçildi.
 - **Hızlandırıcıya derleme:** TI `edgeai-tidl-tools` **11_00_06_00** (AM67A, `training/tidl_derle.py`), INT8, 50 kalibrasyon karesi (salon + NYU + SUN + fr3 eşit, yalnız eğitim bölümlerinden) × 10 tekrar. (11_00_08_00 ile derlenen ağ, kartın C7x yazılımıyla açılmadı.)
 - **Hızlandırıcıda / CPU'da çalışan kısım:** Modelin **124/124 düğümü C7x/MMA'da**, CPU'ya düşen katman yok. Segmentasyon dışında kartın diğer birimleri de kullanılıyor:
@@ -91,13 +93,14 @@ sudo python3 olcum/calistir.py --takim wolves
 
 ## Sonuçlar
 
-**`test-seti/` sonuçları** (`olcum/calistir.py`, kartta): *test seti tamamlanınca eklenecek.*
+**`test-seti/` sonuçları** (304 kare, `degerlendir.sh`):
 
-| | Değer |
-|---|---|
-| mIoU (test-seti) | *bekleniyor* |
-| FPS | *bekleniyor* |
-| Gecikme ortalama / p95 (ms) | *bekleniyor* |
+| | PC, CPU (ONNX, float) | Kart, TIDL (C7x/MMA, INT8) |
+|---|---|---|
+| mIoU | 0,835 (zemin IoU 0,947, engel IoU 0,724; piksel doğruluğu 0,954) | **0,8442** (zemin IoU 0,9515, engel IoU 0,7369; piksel doğruluğu 0,9573)¹ |
+| FPS / gecikme ort. (ms) | 166,8 / 6,0 (PC işlemcisi, kartla karşılaştırılamaz) | **48,9 FPS** / 20,5 ms (p95 20,7 ms; model 19,9 ms) |
+
+¹ Kartta `olcum/calistir.py --takim wolves` ile ölçüldü (19 Ara 2026, TIDL C7x/MMA, 304 kare). INT8 sonucunun float'tan biraz yüksek çıkması önceki PC öykünmesiyle tutarlı (fr1_floor 82,31 → 83,31).
 
 Geliştirme sırasında kartta yapılan ölçümler (ayrıntı ve yöntem: [`docs/olcumler.md`](docs/olcumler.md)):
 
@@ -129,7 +132,16 @@ Geliştirme sırasında kartta yapılan ölçümler (ayrıntı ve yöntem: [`doc
 
 ## Bu yarışmadaki katkı
 
-Proje bu yarışma için geliştirilmiştir.
+Proje bu yarışma için geliştirilmiştir. Öne çıkan kendi katkılarımız:
+
+- **Çalışırken öğrenen model — üç çekirdek birlikte** ([`araclar/ogrenen/`](araclar/ogrenen/)). Eğitilmiş model donmuştur; yeni bir mekânda hep aynı hatayı yapar. Bizim sistemimizde model kartta, çalışırken ve etiketsiz olarak bulunduğu yere uyarlanır. Öğretmen geometridir: düz zemin optik akışta 8 parametreli düzlem akışı modeline uyar, engel uymaz. DMPAC-DOF akışından çıkan "kesin zemin / kesin engel" hücreleri, modelin son katmanını (304 ağırlık) küçük adımlarla düzeltir. Öğrenme **MCU R5F'teki kendi firmware'imizde** koşar (`mcu/r5f_imu/r5f_ogren.c`: SGD, ilk ağırlığa bağ, kayma freni, kendini denetleme; IMU görevinin altında öncelikte). Yeni ağırlıklar **C7x'te çalışma anında girdi** olarak kullanılır: başlık TIDL'in sabit Conv'u yerine `Conv_birler(F ⊙ w) + b` olarak yazıldı (127/127 düğüm C7x). Böylece C7x firmware'ine dokunmadan, model her karede R5F'in o ana kadar öğrendiği ağırlıkla koşar. Sonuçlar: hiperparametreler başka bir dizide (pioneer_360) seçildi, sınama fr1_floor'da yapıldı. **fr1_floor mIoU 0,8387 → 0,8433**, test-seti karelerinde 0,8354 → 0,8436. Kazanç küçük ve dürüstçe raporluyoruz: tehlikeli hata %3,1 → %3,5 artıyor; model zaten iyiyse (pioneer_360, 0,997) değişiklik yok. **Kartta uçtan uca ölçüldü** (C7x + R5F, test-seti 304 kare): öğrenme kapalıyken 0,8421, açıkken **0,8499** (+0,0078; PC'deki +0,0082 ile aynı). Tehlikeli hata kartta %3,7 → %5,2. Gerçek R5F'in öğrendiği ağırlıklar Python sürümüyle göreli 1,5·10⁻⁸ içinde aynı. SGD 2,2 ms; öğrenirken aynı firmware'deki 1 kHz IMU örneklemesinin en büyük sapması 6 µs. Uygulamada DOF ile 16 FPS (öğrenmesiz 27 FPS). Jüri değerlendirmesi bu sistemi kullanmaz (orijinal model değişmedi); uygulamada `--ogren r5f`.
+- **Tüm hat kartın özel birimlerinde:** segmentasyon C7x/MMA'da (124/124 düğüm), ölçekleme VPAC-MSC'de, odometri için optik akış DMPAC-DOF'ta (22 ms → 1,4 ms, konum hatası 0,95 → 0,50 m), video çözme/kayıt VPU'da; kart IMU'su kendi C programımızla (100 Hz, Mahony AHRS) okunuyor, A* C'de.
+- **MCU R5F'te kendi gerçek zamanlı firmware'imiz** ([`mcu/r5f_imu/`](mcu/r5f_imu/)). Edge AI kurulumunda C7x'ler ve main R5F TI vision_apps'e aittir; MCU R5F boş kalır ve kartın IMU'su tam bu çekirdeğin SPI hattına (MCU_MCSPI0) bağlıdır. IMU okuma ve AHRS'yi Linux'tan alıp bu çekirdekte çalışan FreeRTOS firmware'ine taşıdık: 1 kHz deterministik örnekleme (Linux'ta 100 Hz idi), her örnekte Mahony AHRS, firmware içinde zamanlama ölçümü, RPMsg ile Linux'a 100 Hz paket; Linux köprüsü (`imu/r5f_kopru`) aynı UDP biçimini verdiği için uygulama değişmeden çalışır. ICM-20948 sürücüsü ve AHRS Linux sürümüyle aynı kaynak dosyalardır. Firmware yalnızca Linux ile IPC kurar, vision_apps'in belleğine ve diğer çekirdeklere dokunmaz (linker haritasında doğrulandı); pinmux yazmaz, kalıcı değişiklik yapmaz (`r5f.sh geri`). T3'ün kendi NuttX çalışması main R5F'i kullandığından Edge AI ile birlikte çalışamaz; bu firmware ikisini aynı anda mümkün kılar. **Kartta çalışıyor (19 Ara 2026, ölçüldü):** 1000 Hz, örnek aralığı 999–1001 µs, en büyük sapma **1 µs**; 4 çekirdek + bellek + disk yükü altında da 1 µs (23 760 örnekte >50 µs sapma 0). Aynı işi Linux kullanıcı alanında yapınca (`imu/jitter_linux`) boşta en büyük sapma 2,2 ms, aynı yükte **8,2 ms** ve örneklerin %10,8'i 500 µs'den fazla gecikiyor; SCHED_FIFO ile bile 127 µs. Kartta bulduğumuz bir donanım ayrıntısı: MCSPI sürücüsü açılışta modülü sıfırlayınca aynı hattaki diğer aygıtların (CS0–CS2, basınç sensörü) seçme hatları etkin-yüksek kipe düşüp aygıtları IMU ile aynı anda seçiyor ve MISO'da çakışma veriyordu; firmware bu kanalları Linux gibi etkin-düşük kurar. Ayrıntı ve ölçümler: klasör README'si, `docs/olcumler.md`.
+- **C7x'te modelden bağımsız geometri denetimi** ([`araclar/c7x_geometri/`](araclar/c7x_geometri/)): öğrenen modelin öğretmeni. Ölçülen akış ile beklenen zemin akışı arasındaki farkı (artık) hesaplayan işlemi **bir ONNX grafiği olarak yazıp TIDL ile C7x'e derledik** (yalnız Conv/Mul/Add/Abs; 7/7 düğüm C7x). Gerçek veride (fr1_floor, DOF yerine DIS) artık, modelin hatalı kararlarını doğrularından **AUC 0,68** (sahte zemin) ve **0,74** (sahte engel) ile ayırıyor. Tek karede pikselleri doğrudan çevirmek kazanç getirmedi (mIoU 0,8406 → 0,8410). Aynı sinyal, kareler boyunca birikerek modeli öğreten sahte etiket olarak kullanılınca kazanç verdi (yukarıda).
+
+  ![Geometri denetimi örneği](docs/gorseller/geo_ornek.jpg)
+
+  *Soldan sağa: model "zemin" dediği yer; C7x grafiğinin ürettiği artık; artığı yüksek olduğu için şüpheli bulunan "zemin" hücreleri; gerçekte engel olup zemin sanılan hücreler (duvar dibi).*
 
 ## Kullanılan yapay zekâ araçları
 
@@ -138,12 +150,13 @@ Proje fikri, kapsamı ve tasarım kararları takıma aittir. Geliştirmede Claud
 ## Takım ve lisans
 
 - **Takım:** wolves
-- **Takım Kaptanı:** [GitHub kullanıcı adı]
+- **Takım Kaptanı:** stkyzn
 - **Üyeler:** stkyzn, coghill
-- **Danışman:** [var / yok; lise takımları için zorunludur]
+- **Danışman:** yok
 - **Lisans:** Bu repodaki çalışmalar referans repodaki lisans koşullarına tabidir; [LICENSE](LICENSE) dosyasına bakın.
 - **Üçüncü taraf model, veri seti ve kütüphaneler:**
   - TI edgeai-tensorlab r11.0 ve edgeai-modelzoo (ağ tanımı, ön-eğitimli ağırlık `dlv3p_mnv2_cocoseg21`) — BSD 3-Clause, Texas Instruments.
+  - TI MCU+ SDK 10.01 (FreeRTOS, MCSPI ve IPC sürücüleri, SysConfig; MCU R5F firmware'i) ve T3 Gemstone examples (`ipc_rpmsg_echo_linux` başlangıç projesi, ICM-20948 sürücüsü ve Mahony AHRS — Apache 2.0, T3 Vakfı) — BSD 3-Clause / Apache 2.0.
   - TI edgeai-tidl-tools 11_00_06_00 (derleme) ve kartın Edge AI SDK'sı (onnxruntime-tidl, TIOVX GStreamer eklentileri) — Texas Instruments lisansları.
   - TUM RGB-D veri seti (Sturm vd., IROS 2012) — CC BY 4.0.
   - NYU Depth Dataset V2 (Silberman, Hoiem, Kohli, Fergus, *Indoor Segmentation and Support Inference from RGBD Images*, ECCV 2012). Orijinal sayfada lisans belirtilmemiş, yalnızca bu makaleye atıf isteniyor. Kullanılan kopya: Hugging Face `jagennath-hari/nyuv2` (yükleyenin beyanı: MIT).

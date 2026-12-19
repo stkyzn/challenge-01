@@ -413,3 +413,45 @@ Karar: tehlikeli hata hiçbir gerçek sette artmadı, fr1_floor +2,0; SUN mIoU �
 model alındı, engel payı 0,5 korundu (0,25'te fr1_floor tehlikeli %3,95 > 3,04). **Dikkat:** sim_ev'deki büyük sıçrama bağımsız
 değil: eğitim simülasyonu aynı evin geometrisinden (görünüm değişik) üretildi; gerçek genelleme ölçüsü fr1_floor/NYU/SUN.
 Önceki model: `~/Projects/veri/egitim/model_20261215a_onceki/`.
+
+## test-seti/ ve geometri denetimi gerçek veride (19 Ara 2026)
+**test-seti/**: TUM fr1_floor'dan 304 kare (iki karede bir; ayak/bacak görünen 455–530 ve önceden çıkarılan insanlı kareler yok;
+görüntüler JPEG q95, maskeler derinlikten otomatik). `degerlendir.sh --cpu` (PC, egitim-venv onnxruntime): **mIoU 0,8354**,
+zemin IoU 0,9472, engel IoU 0,7235, piksel doğruluğu 0,9536; 166,8 FPS (PC işlemcisi). Kart bağlı değildi → TIDL değeri ölçülmedi.
+`olcum/kontrol.py --takim wolves`: 0 hata.
+
+**Geometri denetimi** (`araclar/c7x_geometri/gercek_dogrula.py`, fr1_floor, DOF yerine DIS akışı, 128×72 hücre, 297 kare çifti):
+artık AUC tüm hücrelerde 0,82; model "zemin" dediği hücrelerde hatalıyı ayırma 0,68, "engel" dediği hücrelerde 0,74.
+Eşik taraması: yalnız model mIoU 0,8406 (tehlikeli %2,89, kaçan %4,75); sahte zemin düzeltmesi en iyi 0,8402 (tehlikeli %2,85,
+yakalama %1,3, isabet %18); sahte engel düzeltmesi en iyi 0,8410 (yakalama %0,5, isabet %74), gevşek eşikte isabet %24 ve mIoU 0,75.
+Sonuç: tek karede piksel düzeltmesi kazanç getirmiyor → uygulamaya katılmadı.
+
+### MCU R5F IMU firmware'i — kartta (19 Ara 2026)
+`mcu/r5f_imu/` firmware'i + `imu/r5f_kopru --istat`; Linux karşılaştırması `imu/jitter_linux` (aynı sürücü, 1 kHz, mutlak zamanlı uyku).
+Yük: 4 meşgul döngü + `dd` bellek + `dd conv=fsync` disk; her ölçüm 10 s.
+
+| Nerede | Yük | En büyük sapma | >50 µs | >500 µs |
+|---|---|---|---|---|
+| MCU R5F | boş | 1 µs | 0 | 0 |
+| MCU R5F | yük | 1 µs | 0 / 23 760 | 0 |
+| Linux | boş | 2159 µs | %0,18 | %0,04 |
+| Linux | yük | 8164 µs | %17,3 | %10,8 |
+| Linux SCHED_FIFO 80 | yük | 127 µs | %4,0 | 0 |
+
+SPI 23 B okuma 97–107 µs (4 MHz), AHRS 1 µs; RPMsg düşen paket 0, Linux alış aralığı yükte en çok 26 ms.
+Sorun ve çözüm: MCSPI_open modülü sıfırlayınca CS0–CS2 EPOL=0'a dönüyor → diğer aygıtlar IMU ile birlikte seçilip MISO'da
+çakışıyordu (jiroskop 500 °/s okunuyordu). Linux'un yazmaç değerleri `/dev/mem` ile okundu (dört kanal EPOL=1); firmware CS0–CS2'ye
+EPOL=1 yazıyor → SPI hatası 0, manyetometre bulunuyor. Jiroskop kalibrasyonu bir kez 7,5 °/s yayılımla düştü → 3 deneme eklendi.
+
+### Resmî ölçüm kartta (19 Ara 2026)
+`olcum/calistir.py --takim wolves` (TIDL C7x/MMA, test-seti 304 kare): mIoU **0,8442**, engel IoU 0,7369, zemin IoU 0,9515,
+piksel doğruluğu 0,9573, **48,86 FPS**, gecikme ort. 20,47 ms (p95 20,66), model 19,86 ms, kurulum 0,37 s, çalıştırma 24,2 s.
+
+### Çalışırken öğrenen model — kartta (19 Ara 2026)
+`araclar/ogrenen/kart_ogren.py test-seti` (TIDL `artifacts_ogren2`, 8 bit, 129/129 C7x; MCU R5F öğrenici; akış DIS):
+öğrenme kapalı (w = w0) mIoU 0,8421 (tehlikeli %3,74) → R5F ile öğrenen **0,8499** (%5,18), 78 güncelleme, son kayma 0,0069.
+Aynı derlemenin ArgMax çıktısı 0,8257. Süreler: C7x 25,4 ms, DIS 127 ms, sahte etiket 55 ms, R5F gidiş-dönüş 22 ms (SGD 2,2 ms).
+R5F akış oynatma (`r5f_dogrula.py`, 59 güncelleme): R5F = Python, göreli 1,5·10⁻⁸; R5F ağırlıklarıyla fr1_floor 0,8387 → 0,8433;
+öğrenirken IMU sapması en çok 6 µs.
+Uygulama (`--ogren r5f`, DOF, fr1_floor.mp4, 25 s): öğrenmesiz 26,9 FPS; öğrenme modeli + öğrenme yok 22,6; öğrenme 2 Hz 16,1
+(tam boy özellik çıktısıyla 16,5 / 11,3 idi → 2×2 havuz).
