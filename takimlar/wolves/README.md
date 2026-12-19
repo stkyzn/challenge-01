@@ -128,7 +128,7 @@ Geliştirme sırasında kartta yapılan ölçümler (ayrıntı ve yöntem: [`doc
 
 ## Demo videosu
 
-[YouTube bağlantısı (liste dışı ya da herkese açık); aynı bağlantı başvuru formunda da paylaşılır. 30–90 saniye uzunluğunda, kesintisiz ve kurgusuz canlı çalışma çekimi olmalıdır. Kart, düzenek ve modelin gerçek bir ortamda gerçek zamanlı çalışması anlaşılır biçimde gösterilmeli; test verisi olarak sunulan içeriğin modelin başarımında avantaj yaratmadığı gösterilmelidir. Anlatım ya da altyazı eklenebilir.]
+https://youtu.be/Ad2wHOegwPM
 
 Videodaki çalışma: kart üzerinde gerçek zamanlı, ekran kaydı kartın kendi VPU'suyla (H.264) alındı. Girdi, TUM RGB-D
 `freiburg2_pioneer_360` kaydı (kamera düzeneği yokken kayıtlı veri; eğim TUM ivmeölçerinden). Bu kayıt test setinde
