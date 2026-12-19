@@ -455,3 +455,13 @@ R5F akış oynatma (`r5f_dogrula.py`, 59 güncelleme): R5F = Python, göreli 1,5
 öğrenirken IMU sapması en çok 6 µs.
 Uygulama (`--ogren r5f`, DOF, fr1_floor.mp4, 25 s): öğrenmesiz 26,9 FPS; öğrenme modeli + öğrenme yok 22,6; öğrenme 2 Hz 16,1
 (tam boy özellik çıktısıyla 16,5 / 11,3 idi → 2×2 havuz).
+
+### 1 kHz IMU zamanlaması — tam uygulama yükünde (19 Ara 2026, kart yeniden başlatıldıktan sonra)
+Yük: `araclar/app_tum.py` pioneer_360, TIDL (öğrenme modeli) + DOF + kroki + A* + pano + VPU H.264 kaydı + çalışırken öğrenme.
+| | örnek | en büyük sapma | >50 µs | >500 µs |
+|---|---|---|---|---|
+| MCU R5F (`r5f_kopru --istat`, öğrenici R5F'te) | 64 840 | **50 µs** | 0 | 0 |
+| Linux kullanıcı alanı (`jitter_linux`, öğrenici Python) | 39 999 | 11 639 µs | %41,3 | %19,9 |
+| Linux SCHED_FIFO 80 (`jitter_linux --rt`) | 39 999 | 692 µs | %8,7 | %0,015 |
+R5F tarafı: SPI hatası 0, R5F'te düşen paket 0, kayıp 0; öğrenme 71 güncelleme (SGD 2,26 ms). Uygulama bu yükte 13–14 FPS.
+Açılıştan sonra manyetometre (AK09916) Linux'ta ve R5F'te yeniden bulundu (takılma güç döngüsüyle geçti).

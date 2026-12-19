@@ -566,7 +566,9 @@ def main(argv=None, egim_kaynagi=None, kamera=None, kaynak=None):
                 gor.ver(frame=frame, m=m, yerel=yerel, kr=kr.geometri(), sinif=sinif, yasak=yasak, iz=list(iz), poz=poz,
                         yol=ps["yol"], hedef=ps["hedef"], egim=egim,
                         satirlar=[f"KROKI {fps:4.1f} FPS | model {ms_model:4.1f} ms {etiket} | A* {ps['ms']:4.0f} ms",
-                                  f"oneri: {ps['oneri']}"])
+                                  f"oneri: {ps['oneri']}"]
+                        + ([f"ogrenen bas ({'MCU R5F' if a.ogren == 'r5f' else 'Python'}): "
+                            f"{ogren.guncelleme} guncelleme, kayma {ogren.og.son.get('kayma', 0.0):.4f}"] if ogren else []))
             sayac += 1
             now = time.monotonic()
             if now - t0 >= 1.0:
